@@ -4,7 +4,7 @@ import { authError } from '@/lib/auth/session'
 import { parseStagePlanWorkbook, type StagePlanProfile } from '@/lib/excel/parseStagePlanWorkbook'
 import { MAX_REPORT_UPLOAD_BYTES } from '@/lib/excel/uploadTrim'
 
-const profiles = ['extruder-machine', 'fiber-demand-matrix', 'warping-work-order', 'pallet-dated'] as const
+const profiles = ['extruder-machine', 'fiber-demand-matrix', 'warping-work-order', 'pallet-dated', 'packing-guide'] as const
 const MAX_ROWS = 50_000
 const PREVIEW_ROWS = 200
 const snapshotHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')

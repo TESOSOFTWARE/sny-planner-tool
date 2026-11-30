@@ -171,3 +171,54 @@ test('Pallet month scope reads only matching dated sheets', () => {
   assert.deepEqual(parsed.sourceSheets, ['30.6.2025'])
   assert.deepEqual(parsed.rows.map(row => row.orderRef), ['PI-JUN'])
 })
+
+test('pallet all-sheet scope parses headerless and alternate layouts without subtotal rows', () => {
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['KẾ HOẠCH ĐÓNG PALLET'],
+    ['PI-01', 'BLUE', 2, 100, 50, 10, 1, 10, '1000x1000', 'PO-01'],
+    [null, 'GREEN', 3, 110, 55, 11, 1, 11, '1000x1000', 'PO-02'],
+    ['TỔNG', null, 5, 210, 105, 21, 2, 21],
+    [null, 'RED', 1, 40, 20, 5, 1, 5, '1000x1000', 'PO-03'],
+  ]), '3.3.2026')
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['PI', 'Color', 'Width', 'Length', 'Weight', 'Qty', 'Qty pallet', 'Qty roll/pallet'],
+    ['LOWS-01', 'BLACK', 2, 100, 30, 40, 2, 20],
+  ]), 'LOWS 26-2')
+
+  const parsed = parseStagePlanWorkbook(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer, 'KẾ HOẠCH ĐÓNG PALLET.xlsx', 'pallet-dated', undefined, undefined, 'all')
+
+  assert.equal(parsed.scopeKey, 'all')
+  assert.deepEqual(parsed.sourceSheets, ['3.3.2026', 'LOWS 26-2'])
+  assert.deepEqual(parsed.skippedSheets, [])
+  assert.equal(parsed.rows.length, 4)
+  assert.deepEqual(parsed.rows.map(row => row.orderRef), ['PI-01', 'PI-01', null, 'LOWS-01'])
+  assert.equal(parsed.rows[0].planDate, '2026-03-03')
+  assert.equal(parsed.rows[1].displayData.color, 'GREEN')
+  assert.equal(parsed.rows[3].displayData.weight, 30)
+})
+
+test('packing guide keeps cached DATE as metadata and drops note-only footer rows', () => {
+  const workbook = XLSX.utils.book_new()
+  const rows = Array.from({ length: 5 }, () => Array<unknown>(36).fill(null))
+  rows[0][6] = 'HƯỚNG DẪN ĐÓNG GÓI'
+  rows[1][0] = 'DATE'
+  rows[2] = ['Đơn hàng', 'màu (Color)', 'Rộng (width)', 'Dài (lengh)', 'trọng luợng (weight)', 'CW', 'số mét qui định', null, null, 'số kg quy định', null, null, 'kiểu gấp', null, null, 'số lần đai', 'số cuộn /cục']
+  rows[3] = ['PI-01', 'GREEN', 3, 50, 70, null, 52.5, '~', 55, 10.29, '~', 10.5, 'GẬP ĐÔI', null, null, 2, 1]
+  rows[4] = ['Ghi chú 21.1.2025', 'mono: 55m - 110m']
+  const sheet = XLSX.utils.aoa_to_sheet(rows)
+  const sourceDateSerial = (Date.UTC(2026, 9, 30, 14, 56) - Date.UTC(1899, 11, 30)) / 86_400_000
+  sheet.B2 = { t: 'n', f: 'NOW()', v: sourceDateSerial, z: 'dd/mm/yyyy hh:mm' }
+  XLSX.utils.book_append_sheet(workbook, sheet, '7.2026')
+
+  const parsed = parseStagePlanWorkbook(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer, 'Hướng dẫn đóng gói 2026.xlsx', 'packing-guide')
+
+  assert.equal(parsed.profile, 'packing-guide')
+  assert.equal(parsed.rows.length, 1)
+  assert.equal(parsed.rows[0].planDate, null)
+  assert.equal(parsed.rows[0].displayData.sourceDate, '2026-10-30')
+  assert.equal(parsed.rows[0].displayData.color, 'GREEN')
+  assert.equal(parsed.rows[0].displayData.totalRolls, null)
+  assert.equal((parsed.rows[0].displayData.sourceColumns as unknown[]).length, 36)
+  assert.ok(parsed.warnings.some(warning => warning.includes('không chạy/tính lại công thức')))
+})

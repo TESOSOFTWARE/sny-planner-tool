@@ -569,7 +569,7 @@ export default function ProductionImportWorkspace() {
     <div className="grid gap-3 md:grid-cols-2">
       <label className="text-sm">Loại file
         <select disabled={busy} className={`${control} mt-1`} value={category} onChange={event => setCategory(event.target.value as 'order' | 'statistical')}>
-          <option value="order">Đơn hàng (ORDER LIST / PO)</option><option value="statistical">Báo cáo sản lượng (STATISTICAL REPORT)</option>
+          <option value="statistical">Báo cáo sản lượng (STATISTICAL REPORT)</option>
         </select>
       </label>
       <div className="text-sm"><span className="font-medium">Sheet sẽ đọc</span><div className="mt-2 flex flex-wrap gap-2">{STATISTICAL_REPORT_SHEETS.map(sheet => <span key={sheet} className="rounded border border-outline-variant bg-surface-container px-2 py-1">{sheet}</span>)}</div></div>

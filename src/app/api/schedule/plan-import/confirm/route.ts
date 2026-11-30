@@ -6,7 +6,7 @@ import { authError } from '@/lib/auth/session'
 import { parseStagePlanWorkbook, type StagePlanProfile } from '@/lib/excel/parseStagePlanWorkbook'
 import { MAX_REPORT_UPLOAD_BYTES } from '@/lib/excel/uploadTrim'
 
-const profiles = ['extruder-machine', 'fiber-demand-matrix', 'warping-work-order', 'pallet-dated'] as const
+const profiles = ['extruder-machine', 'fiber-demand-matrix', 'warping-work-order', 'pallet-dated', 'packing-guide'] as const
 const MAX_ROWS = 50_000
 const jsonInput = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue
 const snapshotHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -29,6 +29,9 @@ export async function POST(request: NextRequest) {
     const buffer = Buffer.from(await file.arrayBuffer())
     const parsed = parseStagePlanWorkbook(buffer, file.name, profile as StagePlanProfile, selectedSheet, Number(form.get('year')) || undefined, String(form.get('period') ?? '') || undefined)
     if (parsed.needsSheetSelection) return NextResponse.json({ success: false, error: 'Chọn sheet tháng trong file trước khi xác nhận.' }, { status: 422 })
+    if ((parsed.profile === 'packing-guide' || (parsed.profile === 'pallet-dated' && parsed.scopeKey === 'all')) && parsed.skippedSheets?.length) {
+      return NextResponse.json({ success: false, error: `Chưa thể xác nhận vì chưa nhận diện ${parsed.skippedSheets.length} sheet: ${parsed.skippedSheets.join(', ')}.` }, { status: 422 })
+    }
     if (!parsed.rows.length || parsed.rows.length > MAX_ROWS) return NextResponse.json({ success: false, error: parsed.rows.length ? `Vượt giới hạn ${MAX_ROWS.toLocaleString('vi-VN')} dòng.` : 'File không có dòng kế hoạch phù hợp để nhập.' }, { status: 422 })
     const fileHash = createHash('sha256').update(buffer).digest('hex')
     const expectedSnapshot = snapshotHash({ fileHash, profile: parsed.profile, scopeKey: parsed.scopeKey, rows: parsed.rows })
@@ -43,7 +46,7 @@ export async function POST(request: NextRequest) {
         if (existing) return { existing: true as const, batch: existing }
         const batch = await tx.productionStagePlanImportBatch.create({ data: {
           stage: parsed.stage, profile: parsed.profile, scopeKey: parsed.scopeKey, fileName: file.name, fileHash,
-          status: 'CONFIRMED', summary: jsonInput({ rows: parsed.rows.length, warnings: parsed.warnings, sourceSheets: parsed.sourceSheets }), confirmedAt: new Date(),
+          status: 'CONFIRMED', summary: jsonInput({ rows: parsed.rows.length, warnings: parsed.warnings, sourceSheets: parsed.sourceSheets, displayScopeKey: parsed.displayScopeKey }), confirmedAt: new Date(),
         } })
         const batchSize = 5000
         for (let index = 0; index < parsed.rows.length; index += batchSize) {

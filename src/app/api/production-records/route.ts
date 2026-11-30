@@ -9,6 +9,10 @@ const input = z.object({ stage: z.enum(['extruder', 'warping', 'knitting', 'roll
   if (value.from && value.to && value.from > value.to) context.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.' })
 })
 const textValue = (value: unknown) => value == null ? null : String(value)
+const parseBeamCounts = (value: string | null) => {
+  const match = value?.match(/(\d+)\s*BEAM\s*\(\s*(\d+)\s*(?:SỢI|STRAND)\s*\)/i)
+  return match ? { beams: Number(match[1]), strands: Number(match[2]) } : null
+}
 
 /** [MoM 30/10 §4] Preserve source PI and show unresolved output-to-item links. */
 export async function GET(request: NextRequest) {
@@ -58,13 +62,30 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, total, ...(summary ? { summary } : {}), records: rows.map(r => ({ id: r.id, date: r.reportDate.toISOString(), orderRef: r.orderRef, orderId: r.orderId, color: r.color, machine: r.machineId, shift: r.shift, metric: r.metricLabel, value: r.metricValue.toString(), unit: r.unit, note: r.note, source: 'Nhập trực tiếp' })) })
     }
     if (stage === 'extruder') {
-      const [rows, total, aggregate] = await Promise.all([
+      const [rows, total, aggregate, beamNotes] = await Promise.all([
         prisma.extruderDailyOutput.findMany({ ...paging, where: reportWhere, orderBy: [{ reportDate: 'desc' }, { id: 'asc' }], select: { id: true, reportDate: true, orderRef: true, orderId: true, color: true, machineId: true, shift: true, denier: true, weightKgs: true, beamNote: true, dataSource: true } }),
         prisma.extruderDailyOutput.count({ where: reportWhere }),
         q ? prisma.extruderDailyOutput.aggregate({ where: reportWhere, _sum: { weightKgs: true } }) : Promise.resolve(null),
+        q ? prisma.extruderDailyOutput.groupBy({ by: ['beamNote'], where: reportWhere, _count: { _all: true } }) : Promise.resolve([]),
       ])
       const sum = aggregate?._sum.weightKgs
-      const summary = sum == null ? undefined : { metrics: [{ label: 'WEIGHT', value: textValue(sum), unit: 'kg' }] }
+      const beamTotals = beamNotes.reduce((totals, row) => {
+        const counts = parseBeamCounts(row.beamNote)
+        if (!counts) return totals
+        totals.beams += counts.beams * row._count._all
+        totals.strands += counts.strands * row._count._all
+        totals.hasValues = true
+        return totals
+      }, { beams: 0, strands: 0, hasValues: false })
+      const summary = sum == null ? undefined : {
+        metrics: [
+          { label: 'WEIGHT', value: String(sum), unit: 'kg' },
+          ...(beamTotals.hasValues ? [
+            { label: 'BEAM', value: String(beamTotals.beams) },
+            { label: 'SỢI', value: String(beamTotals.strands) },
+          ] : []),
+        ],
+      }
       return NextResponse.json({ success: true, total, ...(summary ? { summary } : {}), records: rows.map(r => ({ id: r.id, date: r.reportDate.toISOString(), orderRef: r.orderRef, orderId: r.orderId, color: r.color, machine: r.machineId, shift: r.shift, denier: r.denier?.toString() ?? null, kilograms: r.weightKgs.toString(), beamNote: r.beamNote, source: r.dataSource })) })
     }
     const [rows, total, aggregate] = await Promise.all([

@@ -6,6 +6,14 @@ import { withTestSession } from '@/lib/auth/testSession'
 const singleton = globalThis as unknown as { prisma: unknown }, previous = singleton.prisma
 let lastQuery: { where: Record<string, unknown>; skip: number; take: number } | undefined
 let calls = 0
+let beamNoteGroups: { beamNote: string | null; _count: { _all: number } }[] = [
+  { beamNote: '6 BEAM (144 SỢI)', _count: { _all: 2 } },
+  { beamNote: '10 BEAM (144 SỢI)', _count: { _all: 1 } },
+  { beamNote: '2 BEAM (142 SỢI)', _count: { _all: 1 } },
+  { beamNote: '12 BEAM (155 SỢI)', _count: { _all: 1 } },
+  { beamNote: null, _count: { _all: 1 } },
+  { beamNote: '  ', _count: { _all: 1 } },
+]
 const model = {
   findMany: async (query: NonNullable<typeof lastQuery>) => {
     calls++; lastQuery = query
@@ -13,7 +21,9 @@ const model = {
   },
   count: async () => 151,
   aggregate: async () => ({ _sum: { mValue: '543.2', quantity: '6', weightKgs: '1234.5' } }),
-  groupBy: async () => [{ metricLabel: 'QUANTITY SMALL', unit: 'roll', _sum: { metricValue: '6' } }, { metricLabel: 'WEIGHT BIG', unit: 'kg', _sum: { metricValue: '1234.5' } }],
+  groupBy: async (query: { by?: string[] }) => query.by?.includes('beamNote')
+    ? beamNoteGroups
+    : [{ metricLabel: 'QUANTITY SMALL', unit: 'roll', _sum: { metricValue: '6' } }, { metricLabel: 'WEIGHT BIG', unit: 'kg', _sum: { metricValue: '1234.5' } }],
 }
 let GET: typeof import('./route').GET
 before(async () => {
@@ -38,7 +48,7 @@ test('each stage response retains its own Excel fields and preserves unresolved 
 })
 test('search summary aggregates all matching PI rows, independently of the current page, without summing specification fields', async () => {
   for (const [stage, expected] of [
-    ['extruder', [{ label: 'WEIGHT', value: '1234.5', unit: 'kg' }]],
+    ['extruder', [{ label: 'WEIGHT', value: '1234.5', unit: 'kg' }, { label: 'BEAM', value: '36' }, { label: 'SỢI', value: '729' }]],
     ['warping', [{ label: 'QUANTITY', value: '6' }, { label: 'WEIGHT', value: '1234.5', unit: 'kg' }]],
     ['knitting', [{ label: 'M', value: '543.2', unit: 'm' }, { label: 'QUANTITY', value: '6' }, { label: 'WEIGHT (kg)', value: '1234.5', unit: 'kg' }]],
     ['rolling', [{ label: 'QUANTITY SMALL', value: '6' }, { label: 'WEIGHT BIG', value: '1234.5' }]],
@@ -51,6 +61,21 @@ test('search summary aggregates all matching PI rows, independently of the curre
     assert.equal(data.records.length, 1)
     assert.equal(data.total, 151)
     assert.deepEqual(data.summary.metrics, expected)
+  }
+})
+test('extruder summary accepts the source label STRAND as SỢI', async () => {
+  const previous = beamNoteGroups
+  beamNoteGroups = [{ beamNote: '2 BEAM (40 STRAND)', _count: { _all: 1 } }]
+  try {
+    const response = await GET(new NextRequest('http://qa.invalid/api/production-records?stage=extruder&q=RAW'))
+    const data = await response.json()
+    assert.deepEqual(data.summary.metrics, [
+      { label: 'WEIGHT', value: '1234.5', unit: 'kg' },
+      { label: 'BEAM', value: '2' },
+      { label: 'SỢI', value: '40' },
+    ])
+  } finally {
+    beamNoteGroups = previous
   }
 })
 test('invalid filters and oversized page limits fail before data queries', async () => {

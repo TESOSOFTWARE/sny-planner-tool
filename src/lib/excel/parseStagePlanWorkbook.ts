@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import * as XLSX from 'xlsx'
 
-export type StagePlanProfile = 'extruder-machine' | 'fiber-demand-matrix' | 'warping-work-order' | 'pallet-dated'
+export type StagePlanProfile = 'extruder-machine' | 'fiber-demand-matrix' | 'warping-work-order' | 'pallet-dated' | 'packing-guide'
 export type ImportedStagePlanRow = {
   sourceKey: string
   sourceSheet: string
@@ -16,6 +16,7 @@ export type StagePlanParseResult = {
   stage: 'extruder' | 'warping' | 'packing'
   profile: StagePlanProfile
   scopeKey: string
+  displayScopeKey?: string
   fileName: string
   sourceSheets: string[]
   availableSheets: string[]
@@ -103,6 +104,28 @@ function mergedValue(sheet: XLSX.WorkSheet, row: number, column: number): unknow
 
 function resultRow(profile: StagePlanProfile, sheet: string, sourceRow: number, coordinate: string, values: Omit<ImportedStagePlanRow, 'sourceKey' | 'sourceSheet' | 'sourceRow'>): ImportedStagePlanRow {
   return { sourceKey: hash([profile, sheet, coordinate]), sourceSheet: sheet, sourceRow, ...values }
+}
+
+function sourceColumns(sheet: XLSX.WorkSheet, row: number, headerRow: number, range: XLSX.Range) {
+  return Array.from({ length: range.e.c - range.s.c + 1 }, (_, index) => {
+    const column = range.s.c + index
+    const header = headerRow >= 0 ? text(mergedValue(sheet, headerRow, column)) : ''
+    return {
+      column: XLSX.utils.encode_col(column),
+      header: header || `Cột ${XLSX.utils.encode_col(column)}`,
+      value: jsonValue(mergedValue(sheet, row, column)),
+    }
+  })
+}
+
+function formulaCellCount(workbook: XLSX.WorkBook): number {
+  let count = 0
+  for (const sheet of Object.values(workbook.Sheets)) {
+    for (const [address, cell] of Object.entries(sheet)) {
+      if (!address.startsWith('!') && cell && typeof cell === 'object' && 'f' in cell && cell.f) count++
+    }
+  }
+  return count
 }
 
 const WARPING_WORK_ORDER_REF = /^[A-Z][A-Z0-9]*(?:\s+\d{1,6})?\s*[-/]\s*\d{1,6}(?:\s*[-/]\s*\d{1,6})*$/i
@@ -258,43 +281,165 @@ function parsePalletPlans(workbook: XLSX.WorkBook, fileName: string, selectedPer
     if (!sheet?.['!ref']) continue
     const { range, rows, at } = sheetRows(sheet)
     const headerIndex = rows.findIndex(row => row.some(value => normalized(value).includes('ĐƠN HÀNG')) && row.some(value => normalized(value).includes('MÀU')) && row.some(value => normalized(value).includes('KHỔ RỘNG')))
-    if (headerIndex < 0) continue
+    const alternateHeaderIndex = rows.findIndex(row => row.some(value => normalized(value).includes('QTY PALLET')) && row.some(value => normalized(value).includes('QTY ROLL/PALLET')))
+    const hasPlanTitle = rows.some(row => row.some(value => normalized(value).includes('KẾ HOẠCH ĐÓNG PALLET')))
+    const isRecognized = headerIndex >= 0 || alternateHeaderIndex >= 0 || hasPlanTitle
+    if (!isRecognized) continue
     availableSheets.push(sourceSheet)
-    if (!selectedPeriod) continue
+  }
+  if (!availableSheets.length) throw new Error('Không tìm thấy bảng kế hoạch pallet trong workbook.')
+  if (!selectedPeriod) return { stage: 'packing', profile: 'pallet-dated', scopeKey: '', fileName, sourceSheets: [], availableSheets, rows: [], warnings: [], needsSheetSelection: true }
+
+  const allSheets = selectedPeriod === 'all'
+  for (const sourceSheet of availableSheets) {
+    const sheet = workbook.Sheets[sourceSheet]
+    if (!sheet?.['!ref']) continue
+    const { range, rows, at } = sheetRows(sheet)
+    const headerIndex = rows.findIndex(row => row.some(value => normalized(value).includes('ĐƠN HÀNG')) && row.some(value => normalized(value).includes('MÀU')) && row.some(value => normalized(value).includes('KHỔ RỘNG')))
+    const alternateHeaderIndex = rows.findIndex(row => row.some(value => normalized(value).includes('QTY PALLET')) && row.some(value => normalized(value).includes('QTY ROLL/PALLET')))
+    const hasPlanTitle = rows.some(row => row.some(value => normalized(value).includes('KẾ HOẠCH ĐÓNG PALLET')))
+    if (headerIndex < 0 && alternateHeaderIndex < 0 && !hasPlanTitle) continue
     const tabDate = sheetDate(sourceSheet), internalDate = internalPalletDate(sheet, range, date1904)
     const sourcePeriod = (tabDate ?? internalDate)?.slice(0, 7) ?? 'undated'
-    if (sourcePeriod !== selectedPeriod) continue
-    const headerRow = range.s.r + headerIndex, headers = rows[headerIndex] ?? []
-    const col = (needle: string) => headers.findIndex(value => normalized(value).includes(needle)) + range.s.c
-    const cols = { order: col('ĐƠN HÀNG'), color: col('MÀU'), width: col('KHỔ RỘNG'), length: col('CHIỀU DÀI'), weight: col('TRỌNG LƯỢNG'), quantity: col('SỐ LƯỢNG ĐƠN'), pallets: col('SỐ LƯỢNG PALLET'), rollsPerPallet: col('SỐ CUỘN/PALLET'), palletSize: col('KÍCH THƯỚC PALLET'), orderNo: col('SỐ ĐƠN HÀNG') }
+    if (!allSheets && sourcePeriod !== selectedPeriod) continue
+    const headerIndexFound = headerIndex >= 0 || alternateHeaderIndex >= 0
+    const headerRow = range.s.r + (headerIndex >= 0 ? headerIndex : alternateHeaderIndex)
+    const headers = headerIndex >= 0 ? rows[headerIndex] ?? [] : []
+    const col = (needle: string, fallback: number) => {
+      const index = headers.findIndex(value => normalized(value).includes(needle))
+      return range.s.c + (index >= 0 ? index : fallback)
+    }
+    const cols = {
+      order: col('ĐƠN HÀNG', 0), color: col('MÀU', 1), width: col('KHỔ RỘNG', 2),
+      length: col('CHIỀU DÀI', 3), weight: col('TRỌNG LƯỢNG', 4),
+      quantity: col('SỐ LƯỢNG ĐƠN', 5), pallets: col('SỐ LƯỢNG PALLET', 6),
+      rollsPerPallet: col('SỐ CUỘN/PALLET', 7), palletSize: col('KÍCH THƯỚC PALLET', 8),
+      orderNo: col('SỐ ĐƠN HÀNG', 9),
+    }
     const conflict = Boolean(tabDate && internalDate && tabDate !== internalDate)
     const planDate = conflict ? null : internalDate ?? tabDate
     sourceSheets.push(sourceSheet)
     if (conflict) warnings.push(`${sourceSheet}: ngày tab ${tabDate} khác ngày trong sheet ${internalDate}; không xếp tự động.`)
-    for (let row = headerRow + 1; row <= range.e.r; row++) {
+    let activeOrderRef: string | null = null
+    for (let row = headerIndexFound ? headerRow + 1 : range.s.r; row <= range.e.r; row++) {
       const order = text(mergedValue(sheet, row, cols.order))
       const color = mergedValue(sheet, row, cols.color), width = mergedValue(sheet, row, cols.width), length = mergedValue(sheet, row, cols.length), weight = mergedValue(sheet, row, cols.weight)
-      if (![color, width, length, weight].some(value => value != null && String(value).trim() !== '')) continue
-      const orderRef = order || null
-      const payload = { orderRef, color: jsonValue(color), width: jsonValue(width), length: jsonValue(length), weight: jsonValue(weight), quantity: jsonValue(mergedValue(sheet, row, cols.quantity)), pallets: jsonValue(mergedValue(sheet, row, cols.pallets)), rollsPerPallet: jsonValue(mergedValue(sheet, row, cols.rollsPerPallet)), palletSize: jsonValue(mergedValue(sheet, row, cols.palletSize)), orderNo: jsonValue(mergedValue(sheet, row, cols.orderNo)), sheetDate: tabDate, internalDate }
+      const summaryMarker = [order, color, width, length, weight].some(value => /^(?:TOTAL|SUBTOTAL|TỔNG|CỘNG)(?:\b|[\s:.-]|$)/i.test(normalized(value)))
+      const coreValues = [color, width, length, weight]
+      const populatedCoreValues = coreValues.filter(value => value != null && String(value).trim() !== '')
+      const hasNumericProductValue = [width, length, weight].some(value => typeof value === 'number' && Number.isFinite(value))
+      if (summaryMarker || populatedCoreValues.length < 2 || !hasNumericProductValue) {
+        activeOrderRef = null
+        continue
+      }
+      if (order) activeOrderRef = order
+      const orderRef = headerIndex >= 0 ? order || null : activeOrderRef
+      const payload = {
+        orderRef, color: jsonValue(color), width: jsonValue(width), length: jsonValue(length), weight: jsonValue(weight),
+        quantity: jsonValue(mergedValue(sheet, row, cols.quantity)), pallets: jsonValue(mergedValue(sheet, row, cols.pallets)),
+        rollsPerPallet: jsonValue(mergedValue(sheet, row, cols.rollsPerPallet)), palletSize: jsonValue(mergedValue(sheet, row, cols.palletSize)),
+        orderNo: jsonValue(mergedValue(sheet, row, cols.orderNo)), sheetDate: tabDate, internalDate,
+        sourceColumns: sourceColumns(sheet, row, headerIndexFound ? headerRow : -1, range),
+      }
       rowsOut.push(resultRow('pallet-dated', sourceSheet, row + 1, `${sourceSheet}:${row + 1}`, {
         planDate, machineLabel: null, orderRef, displayData: payload,
         warnings: conflict ? [`Ngày tab ${tabDate} và ngày trong sheet ${internalDate} không khớp.`] : planDate ? [] : ['Không tìm thấy ngày kế hoạch; để ở danh sách chưa xếp lịch.'],
       }))
     }
   }
-  if (!availableSheets.length) throw new Error('Không tìm thấy bảng kế hoạch pallet có tiêu đề Đơn hàng/Màu/Khổ rộng.')
-  if (!selectedPeriod) return { stage: 'packing', profile: 'pallet-dated', scopeKey: '', fileName, sourceSheets: [], availableSheets, rows: [], warnings: [], needsSheetSelection: true }
   if (!sourceSheets.length) throw new Error(`Không tìm thấy sheet kế hoạch pallet cho kỳ ${selectedPeriod}.`)
-  const skippedSheets = availableSheets.filter(name => !sourceSheets.includes(name))
-  if (skippedSheets.length) warnings.push(`Bỏ qua ${skippedSheets.length} sheet kế hoạch ngoài kỳ ${selectedPeriod}.`)
-  return { stage: 'packing', profile: 'pallet-dated', scopeKey: selectedPeriod, fileName, sourceSheets, availableSheets, skippedSheets, rows: rowsOut, warnings }
+  const skippedSheets = workbook.SheetNames.filter(name => !availableSheets.includes(name))
+  if (skippedSheets.length) warnings.push(`Không nhận diện được ${skippedSheets.length} sheet: ${skippedSheets.join(', ')}.`)
+  if (allSheets) {
+    const latestDate = rowsOut.map(row => row.planDate).filter((value): value is string => Boolean(value)).sort().pop()
+    return { stage: 'packing', profile: 'pallet-dated', scopeKey: 'all', displayScopeKey: latestDate?.slice(0, 7), fileName, sourceSheets, availableSheets, skippedSheets, rows: rowsOut, warnings }
+  }
+  const selectedSheets = sourceSheets.filter(name => (sheetDate(name) ?? internalPalletDate(workbook.Sheets[name], sheetRows(workbook.Sheets[name]).range, date1904))?.slice(0, 7) === selectedPeriod)
+  const outOfPeriod = availableSheets.filter(name => !selectedSheets.includes(name))
+  if (outOfPeriod.length) warnings.push(`Bỏ qua ${outOfPeriod.length} sheet ngoài kỳ ${selectedPeriod}.`)
+  return { stage: 'packing', profile: 'pallet-dated', scopeKey: selectedPeriod, displayScopeKey: selectedPeriod, fileName, sourceSheets: selectedSheets, availableSheets, skippedSheets: [...skippedSheets, ...outOfPeriod], rows: rowsOut, warnings }
+}
+
+function parsePackingGuide(workbook: XLSX.WorkBook, fileName: string): StagePlanParseResult {
+  const date1904 = Boolean(workbook.Workbook?.WBProps?.date1904)
+  const rowsOut: ImportedStagePlanRow[] = [], sourceSheets: string[] = [], availableSheets: string[] = [], warnings: string[] = []
+  for (const sourceSheet of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sourceSheet]
+    if (!sheet?.['!ref']) continue
+    const { range, rows, at } = sheetRows(sheet)
+    const headerIndex = rows.findIndex(row =>
+      row.some(value => normalized(value).includes('ĐƠN HÀNG'))
+      && row.some(value => normalized(value).includes('MÀU'))
+      && row.some(value => normalized(value).includes('RỘNG'))
+      && row.some(value => normalized(value).includes('DÀI'))
+      && row.some(value => normalized(value).includes('TRỌNG') || normalized(value).includes('WEIGHT')),
+    )
+    if (headerIndex < 0) continue
+    availableSheets.push(sourceSheet)
+    const headerRow = range.s.r + headerIndex, headers = rows[headerIndex] ?? []
+    const col = (needle: string, fallback: number) => {
+      const index = headers.findIndex(value => normalized(value).includes(needle))
+      return range.s.c + (index >= 0 ? index : fallback)
+    }
+    const weightIndex = headers.findIndex(value => normalized(value).includes('TRỌNG') || normalized(value).includes('WEIGHT'))
+    const cols = { order: col('ĐƠN HÀNG', 0), color: col('MÀU', 1), width: col('RỘNG', 2), length: col('DÀI', 3), weight: range.s.c + (weightIndex >= 0 ? weightIndex : 4) }
+    let sourceDate: string | null = null
+    let sourceDateCell: string | null = null
+    let sourceDateRaw: unknown = null
+    for (let row = range.s.r; row < headerRow; row++) {
+      for (let column = range.s.c; column < range.e.c; column++) {
+        if (normalized(at(row, column)) !== 'DATE') continue
+        const value = at(row, column + 1)
+        sourceDate = serialDate(value, date1904)
+        sourceDateCell = XLSX.utils.encode_cell({ r: row, c: column + 1 })
+        sourceDateRaw = jsonValue(value)
+        break
+      }
+      if (sourceDateCell) break
+    }
+    sourceSheets.push(sourceSheet)
+    for (let row = headerRow + 1; row <= range.e.r; row++) {
+      const color = mergedValue(sheet, row, cols.color), width = mergedValue(sheet, row, cols.width), length = mergedValue(sheet, row, cols.length), weight = mergedValue(sheet, row, cols.weight)
+      const populated = [color, width, length, weight].filter(value => value != null && String(value).trim() !== '')
+      const hasNumericProductValue = [width, length, weight].some(value => typeof value === 'number' && Number.isFinite(value))
+      if (populated.length < 2 || !hasNumericProductValue) continue
+      const orderRef = text(mergedValue(sheet, row, cols.order)) || null
+      const payload = {
+        orderRef, color: jsonValue(color), width: jsonValue(width), length: jsonValue(length), weight: jsonValue(weight),
+        cw: jsonValue(at(row, range.s.c + 5)),
+        specifiedMeters: [6, 7, 8].map(index => jsonValue(at(row, range.s.c + index))),
+        specifiedKilograms: [9, 10, 11].map(index => jsonValue(at(row, range.s.c + index))),
+        foldType: jsonValue(at(row, range.s.c + 12)), strapCount: jsonValue(at(row, range.s.c + 15)),
+        rollsPerBundle: jsonValue(at(row, range.s.c + 16)), strapColor: jsonValue(at(row, range.s.c + 17)),
+        labelPosition: jsonValue(at(row, range.s.c + 18)), eyeletLines: jsonValue(at(row, range.s.c + 19)),
+        totalRolls: jsonValue(at(row, range.s.c + 20)), coreTube: [21, 22, 23, 24].map(index => jsonValue(at(row, range.s.c + index))),
+        coreTubeKg: jsonValue(at(row, range.s.c + 25)), loss: [26, 27].map(index => jsonValue(at(row, range.s.c + index))),
+        wrapSize: [28, 29, 30].map(index => jsonValue(at(row, range.s.c + index))),
+        wrapKg: jsonValue(at(row, range.s.c + 31)), sourceDate, sourceDateCell, sourceDateRaw,
+        sourceColumns: sourceColumns(sheet, row, headerRow, range),
+      }
+      rowsOut.push(resultRow('packing-guide', sourceSheet, row + 1, `${sourceSheet}:${row + 1}`, {
+        planDate: null, machineLabel: null, orderRef, displayData: payload, warnings: [],
+      }))
+    }
+  }
+  if (!sourceSheets.length) throw new Error('Không tìm thấy bảng Hướng dẫn đóng gói có các cột Đơn hàng, Màu, Rộng, Dài và Trọng lượng.')
+  const skippedSheets = workbook.SheetNames.filter(name => !availableSheets.includes(name))
+  if (skippedSheets.length) warnings.push(`Không nhận diện được ${skippedSheets.length} sheet: ${skippedSheets.join(', ')}.`)
+  if (sourceSheets.length > 1) warnings.push(`Đã đọc ${sourceSheets.length} sheet có bảng hướng dẫn; ngày DATE chỉ được giữ làm metadata nguồn.`)
+  else warnings.push('Ngày DATE của workbook được giữ làm metadata nguồn; dòng hướng dẫn chưa có ngày kế hoạch riêng.')
+  return { stage: 'packing', profile: 'packing-guide', scopeKey: 'all', fileName, sourceSheets, availableSheets, skippedSheets, rows: rowsOut, warnings }
 }
 
 export function parseStagePlanWorkbook(buffer: Buffer, fileName: string, profile: StagePlanProfile, selectedSheet?: string, selectedYear?: number, selectedPeriod?: string): StagePlanParseResult {
   const source = readWorkbook(buffer)
-  if (profile === 'extruder-machine') return parseExtruderMachine(source, fileName, selectedSheet)
-  if (profile === 'fiber-demand-matrix') return parseFiberMatrix(source, fileName, selectedSheet, selectedYear)
-  if (profile === 'warping-work-order') return parseWarpingOrders(source, fileName)
-  return parsePalletPlans(source, fileName, selectedPeriod)
+  let result: StagePlanParseResult
+  if (profile === 'extruder-machine') result = parseExtruderMachine(source, fileName, selectedSheet)
+  else if (profile === 'fiber-demand-matrix') result = parseFiberMatrix(source, fileName, selectedSheet, selectedYear)
+  else if (profile === 'warping-work-order') result = parseWarpingOrders(source, fileName)
+  else if (profile === 'packing-guide') result = parsePackingGuide(source, fileName)
+  else result = parsePalletPlans(source, fileName, selectedPeriod)
+  const formulas = formulaCellCount(source)
+  if (formulas) result.warnings.push(`Workbook có ${formulas.toLocaleString('vi-VN')} ô công thức; chỉ đọc giá trị cache có sẵn, không chạy/tính lại công thức.`)
+  return result
 }

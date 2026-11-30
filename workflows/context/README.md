@@ -16,6 +16,7 @@ Yêu cầu trọng tâm mới nhất trong ảnh chat: báo cáo của tất c�
 
 | Đọc khi cần | File |
 |---|---|
+| Yêu cầu import kế hoạch đóng gói/pallet được xác nhận qua chat 30/11/2026 | [MoM bổ sung — import kế hoạch đóng gói](mom-2026-11-30/README.md) |
 | Mục tiêu, người dùng, yêu cầu khách và phạm vi | [01 — Sản phẩm và yêu cầu](handover-01-product-requirements.md) |
 | Công thức đơn hàng, Work Order, MB, bảng A/B và giới hạn suy luận | [02 — Công thức và cấu hình](handover-02-formulas-recipes.md) |
 | Báo cáo từng bộ phận, tồn kho, cách đối soát và lỗi cần chú ý | [03 — Báo cáo và độ đúng dữ liệu](handover-03-reports-data.md) |

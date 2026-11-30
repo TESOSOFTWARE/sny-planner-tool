@@ -448,9 +448,9 @@ export default function SchedulePage() {
           selectedStage={planStage}
           yearMonth={yearMonth}
           refreshToken={planRefreshToken}
-          onImportSaved={(scopeKey) => {
+          onImportSaved={(scopeKey, _profile, displayScopeKey) => {
             setPlanRefreshToken(value => value + 1)
-            handlePlanScopeDetected(scopeKey)
+            handlePlanScopeDetected(displayScopeKey ?? scopeKey)
           }}
           onScopeDetected={handlePlanScopeDetected}
         />

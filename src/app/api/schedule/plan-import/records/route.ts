@@ -4,13 +4,14 @@ import { prisma } from '@/lib/db'
 import { authError } from '@/lib/auth/session'
 import type { StagePlanProfile } from '@/lib/excel/parseStagePlanWorkbook'
 
-const profiles = ['extruder-machine', 'fiber-demand-matrix', 'warping-work-order', 'pallet-dated'] as const
+const profiles = ['extruder-machine', 'fiber-demand-matrix', 'warping-work-order', 'pallet-dated', 'packing-guide'] as const
 
 export async function GET(request: NextRequest) {
   const denied = await authError('GET', request, 'output.read')
   if (denied) return denied
   const params = request.nextUrl.searchParams
   const stage = params.get('stage') ?? '', profile = params.get('profile') ?? '', scopeKey = params.get('scopeKey') ?? ''
+  const allPalletScope = stage === 'packing' && profile === 'pallet-dated' && scopeKey === 'all'
   const rawPage = Number(params.get('page') ?? 1), rawLimit = Number(params.get('limit') ?? 100)
   const page = Number.isInteger(rawPage) ? Math.max(1, rawPage) : 1
   const limit = Number.isInteger(rawLimit) ? Math.min(500, Math.max(1, rawLimit)) : 100
@@ -21,14 +22,14 @@ export async function GET(request: NextRequest) {
   if ((from && !Number.isFinite(from.getTime())) || (to && !Number.isFinite(to.getTime())) || (from && to && from > to)) return NextResponse.json({ success: false, error: 'Khoảng ngày kế hoạch không hợp lệ.' }, { status: 422 })
   try {
     const batches = await prisma.productionStagePlanImportBatch.findMany({
-      where: { stage, profile, scopeKey, status: 'CONFIRMED' },
+      where: { stage, profile, ...(!allPalletScope ? { scopeKey } : {}), status: 'CONFIRMED' },
       orderBy: [{ confirmedAt: 'desc' }, { id: 'desc' }],
       include: { _count: { select: { rows: true } } },
     })
     if (!batches.length) return NextResponse.json({ success: true, batch: null, rows: [], total: 0, history: [] })
     const latest = batches[0]
     let latestSheetsByBatch = new Map<string, Set<string>>()
-    if (profile === 'warping-work-order') {
+    if (profile === 'warping-work-order' || allPalletScope) {
       for (const item of batches) {
         const summary = item.summary && typeof item.summary === 'object' ? item.summary as Record<string, unknown> : {}
         const sourceSheets = Array.isArray(summary.sourceSheets) ? summary.sourceSheets.filter((name): name is string => typeof name === 'string') : []
