@@ -8,7 +8,7 @@ const stageProfiles: Record<string, StagePlanProfile[]> = {
   warping: ['warping-work-order'],
   knitting: [],
   rolling: [],
-  packing: ['pallet-dated'],
+  packing: ['pallet-dated', 'packing-guide'],
   sewing: [],
 }
 
@@ -23,13 +23,14 @@ export async function GET(request: NextRequest) {
     const available = await Promise.all(profiles.map(profile => prisma.productionStagePlanImportBatch.findFirst({
       where: { stage, profile, status: 'CONFIRMED' },
       orderBy: [{ confirmedAt: 'desc' }, { id: 'desc' }],
-      select: { profile: true, scopeKey: true, fileName: true, confirmedAt: true },
+      select: { profile: true, scopeKey: true, fileName: true, summary: true, confirmedAt: true },
     })))
     return NextResponse.json({
       success: true,
       profiles: available.filter((item): item is NonNullable<typeof item> => item !== null).sort((left, right) => right.confirmedAt.getTime() - left.confirmedAt.getTime()).map(item => ({
         profile: item.profile,
         scopeKey: item.scopeKey,
+        displayScopeKey: item.summary && typeof item.summary === 'object' && 'displayScopeKey' in item.summary && typeof item.summary.displayScopeKey === 'string' ? item.summary.displayScopeKey : item.scopeKey,
         fileName: item.fileName,
         confirmedAt: item.confirmedAt.toISOString(),
       })),

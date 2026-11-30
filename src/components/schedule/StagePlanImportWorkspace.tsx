@@ -6,10 +6,10 @@ import { prepareStagePlanFiles } from '@/lib/excel/prepareStagePlanFiles'
 
 type Stage = 'extruder' | 'warping' | 'knitting' | 'rolling' | 'packing' | 'sewing'
 type PlanRow = { id?: string; sourceKey: string; sourceSheet: string; sourceRow: number; planDate: string | null; machineLabel: string | null; orderRef: string | null; displayData: Record<string, unknown>; warnings: string[] }
-type Preview = { success: boolean; error?: string; stage: string; profile: StagePlanProfile; scopeKey: string; fileName: string; sourceSheets: string[]; skippedSheets?: string[]; availableSheets: string[]; rows: PlanRow[]; totalRows?: number; datedCount?: number; undatedCount?: number; previewTruncated?: boolean; warnings: string[]; expectedSnapshot?: string; needsSheetSelection?: boolean }
+type Preview = { success: boolean; error?: string; stage: string; profile: StagePlanProfile; scopeKey: string; displayScopeKey?: string; fileName: string; sourceSheets: string[]; skippedSheets?: string[]; availableSheets: string[]; rows: PlanRow[]; totalRows?: number; datedCount?: number; undatedCount?: number; previewTruncated?: boolean; warnings: string[]; expectedSnapshot?: string; needsSheetSelection?: boolean }
 type SavedBatch = { id: string; fileName: string; createdAt: string; rowCount: number; summary: unknown }
 type RecordsResponse = { success: boolean; error?: string; batch: { fileName: string } | null; rows: PlanRow[]; total: number; page: number; limit: number; history: SavedBatch[] }
-type AvailableProfilesResponse = { success: boolean; profiles: Array<{ profile: StagePlanProfile; scopeKey: string; confirmedAt: string }> }
+type AvailableProfilesResponse = { success: boolean; profiles: Array<{ profile: StagePlanProfile; scopeKey: string; displayScopeKey?: string; confirmedAt: string }> }
 type PendingImport = { file: File; expectedSnapshot: string; profile: StagePlanProfile }
 
 const profileOptions: Record<Stage, Array<{ id: StagePlanProfile; label: string; accept: string }>> = {
@@ -20,7 +20,10 @@ const profileOptions: Record<Stage, Array<{ id: StagePlanProfile; label: string;
   warping: [{ id: 'warping-work-order', label: 'Work order WARPING (CC2018)', accept: '.xlsb,.xlsx' }],
   knitting: [],
   rolling: [],
-  packing: [{ id: 'pallet-dated', label: 'Kế hoạch đóng pallet', accept: '.xlsx' }],
+  packing: [
+    { id: 'pallet-dated', label: 'Kế hoạch đóng pallet · tất cả sheet', accept: '.xlsx' },
+    { id: 'packing-guide', label: 'Hướng dẫn đóng gói', accept: '.xlsx' },
+  ],
   sewing: [],
 }
 
@@ -29,7 +32,8 @@ const profileLabel: Record<StagePlanProfile, string> = {
   'extruder-machine': 'Lịch máy EXTRUDER',
   'fiber-demand-matrix': 'Kế hoạch chỉ kéo sợi theo ngày',
   'warping-work-order': 'Work order WARPING',
-  'pallet-dated': 'Kế hoạch đóng pallet',
+  'pallet-dated': 'Kế hoạch đóng pallet · tất cả sheet',
+  'packing-guide': 'Hướng dẫn đóng gói',
 }
 const control = 'rounded border border-outline px-3 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary'
 const button = 'rounded border border-outline-variant px-3 py-2 text-sm text-primary hover:bg-surface-container disabled:opacity-50'
@@ -49,8 +53,13 @@ function periodForSheet(sheet: string, profile: StagePlanProfile, year: number):
 function isMonthly(profile: StagePlanProfile) { return profile === 'extruder-machine' || profile === 'fiber-demand-matrix' }
 
 function inferProfile(fileName: string, stage: Stage, fallback: StagePlanProfile | ''): StagePlanProfile | '' {
-  if (stage !== 'extruder') return fallback
   const name = fileName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  if (stage === 'packing') {
+    if (name.includes('huong dan') || name.includes('instruction')) return 'packing-guide'
+    if (name.includes('pallet')) return 'pallet-dated'
+    return fallback
+  }
+  if (stage !== 'extruder') return fallback
   if (name.includes('keo soi') || name.includes('fiber')) return 'fiber-demand-matrix'
   if (name.includes('extruder')) return 'extruder-machine'
   return fallback
@@ -63,7 +72,7 @@ function renderPayloadCell(value: unknown) {
   return String(value)
 }
 
-export default function StagePlanImportWorkspace({ selectedStage, yearMonth, refreshToken = 0, onImportSaved, onScopeDetected }: { selectedStage: Stage; yearMonth: string; refreshToken?: number; onImportSaved?: (scopeKey: string, profile: StagePlanProfile) => void; onScopeDetected?: (scopeKey: string) => void }) {
+export default function StagePlanImportWorkspace({ selectedStage, yearMonth, refreshToken = 0, onImportSaved, onScopeDetected }: { selectedStage: Stage; yearMonth: string; refreshToken?: number; onImportSaved?: (scopeKey: string, profile: StagePlanProfile, displayScopeKey?: string) => void; onScopeDetected?: (scopeKey: string) => void }) {
   const profiles = profileOptions[selectedStage]
   const [profile, setProfile] = useState<StagePlanProfile | ''>(profiles[0]?.id ?? '')
   const [importOpen, setImportOpen] = useState(false)
@@ -96,7 +105,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
   const pageSize = 50
   const previewPageCount = Math.max(1, Math.ceil((preview?.rows.length ?? 0) / pageSize))
   const previewRows = (preview?.rows ?? []).slice((previewPage - 1) * pageSize, previewPage * pageSize)
-  const currentScope = useMemo(() => viewProfile && (isMonthly(viewProfile) || viewProfile === 'pallet-dated') ? isoMonth(yearMonth) : 'all', [viewProfile, yearMonth])
+  const currentScope = useMemo(() => viewProfile && isMonthly(viewProfile) ? isoMonth(yearMonth) : 'all', [viewProfile, yearMonth])
 
   useEffect(() => {
     requestGeneration.current += 1
@@ -125,7 +134,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
         const preferred = data.profiles.find(item => item.profile === savedProfile) ?? data.profiles[0]
         setProfile(preferred.profile); setViewProfile(preferred.profile)
         try { window.localStorage.setItem(`sny-schedule-plan-profile:${selectedStage}`, preferred.profile) } catch { /* Local storage may be unavailable. */ }
-        onScopeDetected?.(preferred.scopeKey)
+        onScopeDetected?.(preferred.displayScopeKey ?? preferred.scopeKey)
       } catch { /* The normal records request shows any database/schema error. */ }
     })()
     return () => controller.abort()
@@ -135,7 +144,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
     if (lastScheduleMonth.current === yearMonth) return
     lastScheduleMonth.current = yearMonth
     availabilityGeneration.current += 1
-    if (!file || !profile || (!isMonthly(profile) && profile !== 'pallet-dated')) return
+    if (!file || !profile || !isMonthly(profile)) return
     if (saving) {
       requestGeneration.current += 1
       setSaving(false); setFile(null); setUploadFiles([]); setPendingImports([]); setPreview(null); setAvailableSheets([]); setSelectedSheet('')
@@ -214,7 +223,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
         const body = new FormData(); body.append('file', part); body.append('profile', selectedProfile)
         if (sheet) body.append('sheet', sheet)
         if (selectedProfile === 'fiber-demand-matrix') body.append('year', yearMonth.split('-')[0])
-        if (selectedProfile === 'pallet-dated') body.append('period', yearMonth)
+        if (selectedProfile === 'pallet-dated') body.append('period', 'all')
         const response = await fetch('/api/schedule/plan-import', { method: 'POST', body })
         if (generation !== requestGeneration.current) return
         const data = await response.json() as Preview
@@ -266,7 +275,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
         const body = new FormData(); body.append('file', part.file); body.append('profile', part.profile); body.append('expectedSnapshot', part.expectedSnapshot)
         if (selectedSheet) body.append('sheet', selectedSheet)
         if (part.profile === 'fiber-demand-matrix') body.append('year', yearMonth.split('-')[0])
-        if (part.profile === 'pallet-dated') body.append('period', preview.scopeKey)
+        if (part.profile === 'pallet-dated') body.append('period', 'all')
         const response = await fetch('/api/schedule/plan-import/confirm', { method: 'POST', body })
         if (generation !== requestGeneration.current) return
         const data = await response.json() as { success?: boolean; existing?: boolean; batch?: { rowCount?: number; fileName?: string }; error?: string }
@@ -280,7 +289,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
       setViewProfile(resultProfile); setPage(1); setQuery('')
       try { window.localStorage.setItem(`sny-schedule-plan-profile:${selectedStage}`, resultProfile) } catch { /* Local storage may be unavailable. */ }
       setMessage(allExisting ? 'Các phần của file này đã nhập rồi; không tạo bản kế hoạch trùng.' : `Đã lưu ${newlySavedRows.toLocaleString('vi-VN')} dòng trong ${confirmedParts.toLocaleString('vi-VN')} phần file. Dòng chưa có ngày được giữ ở danh sách chưa xếp lịch.`)
-      onImportSaved?.(resultScope, resultProfile)
+      onImportSaved?.(resultScope, resultProfile, preview.displayScopeKey)
       setFile(null); setUploadFiles([]); setPendingImports([]); setPreview(null); setAvailableSheets([]); setSelectedSheet(''); setImportOpen(false)
       await loadRows(resultProfile, resultScope, 1, '')
     } catch (problem) { if (generation === requestGeneration.current) setError(problem instanceof Error ? problem.message : 'Không nhập được kế hoạch.') }
@@ -314,6 +323,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
     'fiber-demand-matrix': ['Ngày', 'Nhóm sợi / quy cách / giá trị', 'Thông tin liên kết'],
     'warping-work-order': ['Ngày xếp lịch', 'PI / work order', 'Sản phẩm', 'Màu · Denier · Strand', 'Máy dệt liên quan', 'AMOUNT nguồn', 'BIM (số beam)', 'WEIGHT nguồn', 'Sheet / dòng nguồn', 'Cảnh báo'],
     'pallet-dated': ['Ngày kế hoạch', 'PI / đơn', 'Màu', 'Khổ × dài · trọng lượng', 'Số lượng', 'Pallet · cuộn/pallet', 'Kích thước pallet', 'Sheet / dòng nguồn', 'Cảnh báo'],
+    'packing-guide': ['Ngày lịch', 'DATE nguồn', 'PI / đơn', 'Màu', 'Khổ × dài · trọng lượng', 'Tổng cuộn', 'Quy cách đóng gói', 'Sheet / dòng nguồn'],
   }
   const renderRow = (row: PlanRow) => {
     if (row.displayData.products && Array.isArray(row.displayData.products)) {
@@ -321,6 +331,24 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
       return <tr key={row.id ?? row.sourceKey} className="border-t border-outline-variant"><td className="p-2 whitespace-nowrap">{displayDate(row.planDate)}</td><td className="p-2"><details><summary className="cursor-pointer">{products.length} quy cách sợi</summary><div className="mt-2 space-y-1">{products.map(item => <p key={`${item.column}:${item.yarnGroup}:${item.specification}`}>{item.yarnGroup} · {item.specification}: <strong>{renderPayloadCell(item.value)}</strong> <span className="text-secondary">(giá trị file · cột {item.column})</span></p>)}</div></details></td><td className="p-2 text-secondary">Không có PI/máy trong nguồn</td></tr>
     }
     const data = row.displayData
+    if (viewProfile === 'packing-guide') {
+      const columns = Array.isArray(data.sourceColumns) ? data.sourceColumns as Array<{ column: string; header: string; value: unknown }> : []
+      return <tr key={row.id ?? row.sourceKey} className="border-t border-outline-variant">
+        <td className="p-2">{displayDate(row.planDate)}</td>
+        <td className="p-2">{typeof data.sourceDate === 'string' ? displayDate(data.sourceDate) : renderPayloadCell(data.sourceDateRaw)}</td>
+        <td className="p-2">{row.orderRef ?? '—'}</td>
+        <td className="p-2">{renderPayloadCell(data.color)}</td>
+        <td className="p-2">{renderPayloadCell(data.width)} × {renderPayloadCell(data.length)} · {renderPayloadCell(data.weight)}</td>
+        <td className="p-2">{renderPayloadCell(data.totalRolls)}</td>
+        <td className="p-2">
+          {renderPayloadCell(data.foldType)} · {renderPayloadCell(data.strapCount)} lần đai · {renderPayloadCell(data.rollsPerBundle)} cuộn/cục
+          <details className="mt-1"><summary className="cursor-pointer text-primary">Đủ {columns.length} cột nguồn</summary>
+            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">{columns.map(item => <div key={item.column}><dt className="inline font-medium">{item.column} · {item.header}: </dt><dd className="inline">{renderPayloadCell(item.value)}</dd></div>)}</dl>
+          </details>
+        </td>
+        <td className="p-2 text-secondary">{row.sourceSheet} · dòng {row.sourceRow}</td>
+      </tr>
+    }
     if (row.machineLabel) return <tr key={row.id ?? row.sourceKey} className="border-t border-outline-variant"><td className="p-2 whitespace-nowrap">{displayDate(row.planDate)}</td><td className="p-2">{row.machineLabel}</td><td className="p-2">{row.orderRef ?? '—'}</td><td className="p-2">{String(data.color ?? '—')} · {String(data.gauge ?? '—')} · {String(data.denier ?? '—')}</td><td className="p-2 font-semibold">{renderPayloadCell(data.sourceValue)}</td><td className="p-2 text-secondary">{row.sourceSheet} · {row.sourceRow}</td><td className="p-2 text-error">{row.warnings.join(' · ') || '—'}</td></tr>
     if (row.displayData.fields && typeof row.displayData.fields === 'object') {
       const fields = row.displayData.fields as Record<string, unknown>
@@ -354,12 +382,13 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
   }
   const monthCaption = yearMonth.split('-').reverse().join('/')
   const hasDatedCalendar = viewProfile === 'fiber-demand-matrix' || viewProfile === 'extruder-machine' || viewProfile === 'pallet-dated'
-  const visiblePlanCount = viewProfile === 'warping-work-order' ? total : calendarRows.length
+  const visiblePlanCount = viewProfile === 'warping-work-order' || viewProfile === 'packing-guide' ? total : calendarRows.length
   const showRawDetails = viewProfile === 'fiber-demand-matrix' || viewProfile === 'extruder-machine'
+  const blocksPartialImport = Boolean(preview?.skippedSheets?.length && (preview.profile === 'packing-guide' || (preview.profile === 'pallet-dated' && preview.scopeKey === 'all')))
   const rawRecordsContent = <div className="space-y-3 border-t border-outline-variant pt-3">
-    <div className="flex flex-wrap items-end justify-between gap-2"><div><h3 className="font-semibold text-primary">{showRawDetails ? 'Dữ liệu nguồn' : `Kế hoạch đã nhập · ${monthCaption}`}</h3><p className="text-xs text-secondary">{loadingRows ? 'Đang tải…' : `${total.toLocaleString('vi-VN')} dòng trong profile này`}</p></div><label className="text-sm">Tìm PI / sheet<input className={`${control} ml-2`} value={query} onChange={event=>{setQuery(event.target.value);setPage(1)}} /></label></div>
+    <div className="flex flex-wrap items-end justify-between gap-2"><div><h3 className="font-semibold text-primary">{showRawDetails ? 'Dữ liệu nguồn' : viewProfile === 'packing-guide' ? 'Dữ liệu hướng dẫn đã nhập' : `Kế hoạch đã nhập · ${monthCaption}`}</h3><p className="text-xs text-secondary">{loadingRows ? 'Đang tải…' : `${total.toLocaleString('vi-VN')} dòng trong profile này`}</p></div><label className="text-sm">Tìm PI / sheet<input className={`${control} ml-2`} value={query} onChange={event=>{setQuery(event.target.value);setPage(1)}} /></label></div>
     {error && !preview && <p role="alert" className="text-sm text-error">{error}</p>}
-    {!loadingRows && !rows.length ? <p role="status" className="text-sm text-secondary">Chưa có kế hoạch Excel cho profile này trong kỳ đang xem.</p> : <div className="overflow-x-auto rounded border border-outline-variant"><table className="w-full min-w-max text-sm"><thead className="bg-surface-container"><tr>{viewProfile === 'fiber-demand-matrix' ? ['Ngày','Quy cách sợi / giá trị theo file','Thông tin PI/máy'] : (viewProfile === 'extruder-machine' ? ['Ngày','Máy','PI/đơn','Quy cách','Giá trị theo file','Nguồn','Cảnh báo'] : viewProfile === 'warping-work-order' ? ['Ngày xếp lịch','PI/work order','Sản phẩm','Màu / denier / strand','Máy dệt liên quan','AMOUNT nguồn','BIM (số beam)','WEIGHT nguồn','Nguồn','Cảnh báo'] : ['Ngày','Đơn','Màu','Khổ × dài / trọng lượng','Số lượng','Pallet / cuộn mỗi pallet','Kích thước pallet','Nguồn','Cảnh báo']).map(column=><th key={column} className="whitespace-nowrap p-2 text-left">{column}</th>)}</tr></thead><tbody>{rows.map(renderRow)}</tbody></table></div>}
+    {!loadingRows && !rows.length ? <p role="status" className="text-sm text-secondary">Chưa có kế hoạch Excel cho profile này trong kỳ đang xem.</p> : <div className="overflow-x-auto rounded border border-outline-variant"><table className="w-full min-w-max text-sm"><thead className="bg-surface-container"><tr>{viewProfile === 'packing-guide' ? ['Ngày lịch','DATE nguồn','PI / đơn','Màu','Khổ × dài · trọng lượng','Tổng cuộn','Quy cách đóng gói','Sheet / dòng nguồn'] : viewProfile === 'fiber-demand-matrix' ? ['Ngày','Quy cách sợi / giá trị theo file','Thông tin PI/máy'] : (viewProfile === 'extruder-machine' ? ['Ngày','Máy','PI/đơn','Quy cách','Giá trị theo file','Nguồn','Cảnh báo'] : viewProfile === 'warping-work-order' ? ['Ngày xếp lịch','PI/work order','Sản phẩm','Màu / denier / strand','Máy dệt liên quan','AMOUNT nguồn','BIM (số beam)','WEIGHT nguồn','Nguồn','Cảnh báo'] : ['Ngày','Đơn','Màu','Khổ × dài / trọng lượng','Số lượng','Pallet / cuộn mỗi pallet','Kích thước pallet','Nguồn','Cảnh báo']).map(column=><th key={column} className="whitespace-nowrap p-2 text-left">{column}</th>)}</tr></thead><tbody>{rows.map(renderRow)}</tbody></table></div>}
     {total>500 && <div className="flex items-center gap-2 text-xs"><span>Trang {page}/{Math.ceil(total/500)}</span><button className={button} disabled={page<=1} onClick={()=>{setPage(value=>Math.max(1,value-1));void loadRows(viewProfile,currentScope,Math.max(1,page-1),query)}}>Trước</button><button className={button} disabled={page>=Math.ceil(total/500)} onClick={()=>{setPage(value=>Math.min(Math.ceil(total/500),page+1));void loadRows(viewProfile,currentScope,Math.min(Math.ceil(total/500),page+1),query)}}>Sau</button></div>}
     {history.length>1 && <details><summary className="cursor-pointer text-xs">Lịch sử import {history.length} phiên gần nhất</summary><ul className="mt-2 space-y-1 text-xs">{history.map(item=><li key={item.id}>{item.fileName} · {new Date(item.createdAt).toLocaleString('vi-VN')} · {item.rowCount.toLocaleString('vi-VN')} dòng</li>)}</ul></details>}
   </div>
@@ -378,10 +407,11 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
         {preview?.needsSheetSelection && <p className="text-sm text-secondary">File có nhiều sheet tháng. Chọn sheet để hiển thị kế hoạch.</p>}
         {error && <p role="alert" className="text-sm text-error">{error}</p>}
         {preview && !preview.needsSheetSelection && <div className="space-y-3 rounded border border-outline-variant bg-surface-container-low p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-medium">Xem trước {profileLabel[preview.profile]} · {preview.scopeKey || preview.sourceSheets.join(', ')}</p><p className="text-xs text-secondary">{(preview.totalRows ?? preview.rows.length).toLocaleString('vi-VN')} dòng · {(preview.datedCount ?? preview.rows.filter(row => row.planDate).length).toLocaleString('vi-VN')} có ngày · {(preview.undatedCount ?? preview.rows.filter(row => !row.planDate).length).toLocaleString('vi-VN')} chưa xếp ngày</p></div>{preview.expectedSnapshot && <button type="button" className="rounded bg-primary px-3 py-2 text-sm text-white disabled:opacity-50" disabled={saving} onClick={() => void confirmImport()}>{saving ? 'Đang lưu…' : 'Nhập kế hoạch'}</button>}</div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-medium">Xem trước {profileLabel[preview.profile]} · {(preview.displayScopeKey ?? preview.scopeKey) || preview.sourceSheets.join(', ')}</p><p className="text-xs text-secondary">{(preview.totalRows ?? preview.rows.length).toLocaleString('vi-VN')} dòng · {(preview.datedCount ?? preview.rows.filter(row => row.planDate).length).toLocaleString('vi-VN')} có ngày · {(preview.undatedCount ?? preview.rows.filter(row => !row.planDate).length).toLocaleString('vi-VN')} chưa xếp ngày</p></div>{preview.expectedSnapshot && <button type="button" className="rounded bg-primary px-3 py-2 text-sm text-white disabled:opacity-50" disabled={saving || blocksPartialImport} onClick={() => void confirmImport()}>{saving ? 'Đang lưu…' : 'Nhập kế hoạch'}</button>}</div>
       {uploadFiles.length > 1 && <p role="status" className="text-xs text-secondary">File lớn đã được tách tự động thành {uploadFiles.length} phần nhỏ. Khi nhập lại, các sheet giống nhau sẽ được nhận diện và không bị nhân đôi.</p>}
       {preview.warnings.length > 0 && <ul className="list-disc pl-5 text-sm text-error">{preview.warnings.map((warning,index)=><li key={index}>{warning}</li>)}</ul>}
       {preview.skippedSheets?.length ? <details><summary className="cursor-pointer text-sm">Sheet bị bỏ qua không đúng profile ({preview.skippedSheets.length})</summary><p className="mt-2 text-xs text-secondary">{preview.skippedSheets.slice(0,30).join(', ')}{preview.skippedSheets.length>30?'…':''}</p></details> : null}
+      {blocksPartialImport && <p role="alert" className="text-sm text-error">Không thể nhập một phần: cần bổ sung nhận diện cho tất cả sheet chưa hỗ trợ trước khi xác nhận.</p>}
       {preview.previewTruncated && <p className="text-xs text-secondary">Đang xem mẫu 200 dòng đầu; xác nhận nhập toàn bộ {preview.totalRows?.toLocaleString('vi-VN')} dòng.</p>}
       <div className="max-h-[32rem] overflow-auto rounded border border-outline-variant"><table className="w-full min-w-max text-sm"><thead className="sticky top-0 bg-surface-container"><tr>{previewHeaders[preview.profile].map(column => <th key={column} className="whitespace-nowrap p-2 text-left">{column}</th>)}</tr></thead><tbody>{previewRows.map(renderRow)}</tbody></table></div>
       {preview.rows.length > pageSize && <div className="flex items-center gap-2 text-xs"><span>Trang {previewPage}/{previewPageCount}</span><button className={button} disabled={previewPage<=1} onClick={()=>setPreviewPage(value=>Math.max(1,value-1))}>Trước</button><button className={button} disabled={previewPage>=previewPageCount} onClick={()=>setPreviewPage(value=>Math.min(previewPageCount,value+1))}>Sau</button></div>}
@@ -392,7 +422,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
     {error && !preview && !importOpen && <p role="alert" className="text-sm text-error">{error}</p>}
 
     <div className="space-y-3 border-t border-outline-variant pt-3">
-      <div className="flex flex-wrap items-end justify-between gap-2"><div><h3 className="font-semibold text-primary">Lịch tháng {monthCaption}</h3><p className="text-xs text-secondary">{viewProfile === 'warping-work-order' ? `${total.toLocaleString('vi-VN')} work order chưa xếp ngày` : loadingCalendar ? 'Đang tải lịch…' : `${visiblePlanCount.toLocaleString('vi-VN')} dòng kế hoạch trong tháng`}</p></div></div>
+      <div className="flex flex-wrap items-end justify-between gap-2"><div><h3 className="font-semibold text-primary">Lịch tháng {monthCaption}</h3><p className="text-xs text-secondary">{viewProfile === 'warping-work-order' ? `${total.toLocaleString('vi-VN')} work order chưa xếp ngày` : viewProfile === 'packing-guide' ? `${total.toLocaleString('vi-VN')} dòng hướng dẫn · chưa gán ngày lịch` : loadingCalendar ? 'Đang tải lịch…' : `${visiblePlanCount.toLocaleString('vi-VN')} dòng kế hoạch trong tháng`}</p></div></div>
       {hasDatedCalendar && !loadingCalendar && calendarRows.length === 0 && <p role="status" className="text-sm text-secondary">Tháng này chưa có kế hoạch Excel. Bấm “Nhập / cập nhật file Excel” để thêm file.</p>}
       {viewProfile === 'fiber-demand-matrix' && calendarRows.length > 0 && <section aria-label="Lịch kế hoạch kéo sợi theo ngày và quy cách" className="space-y-2 rounded border border-outline-variant bg-surface-container-low p-3">
         <div><h3 className="font-semibold text-primary">Lịch kế hoạch kéo sợi · {monthCaption}</h3><p className="text-xs text-secondary">Giá trị theo từng ngày và quy cách, giữ nguyên như file; nguồn không có thông tin PI hoặc máy.</p></div>
@@ -403,6 +433,7 @@ export default function StagePlanImportWorkspace({ selectedStage, yearMonth, ref
         <div className="max-h-[38rem] overflow-auto rounded border border-outline-variant bg-white"><table className="w-full min-w-max border-separate border-spacing-0 text-xs"><thead className="sticky top-0 z-10 bg-surface-container"><tr><th className="sticky left-0 z-20 min-w-24 border-b border-r border-outline-variant bg-surface-container p-2 text-left">Máy</th>{calendarDays.map(day=><th key={day} className="min-w-28 border-b border-r border-outline-variant p-2 text-center">{day}</th>)}</tr></thead><tbody>{Array.from(extruderByMachine, ([machine, byDay])=><tr key={machine} className="border-t border-outline-variant"><th className="sticky left-0 z-[1] border-r border-outline-variant bg-white p-2 text-left">{machine}</th>{calendarDays.map(day=><td key={day} className="border-r border-outline-variant p-1 align-top">{(byDay.get(day) ?? []).map(row=><div key={row.id ?? row.sourceKey} className="mb-1 rounded bg-primary/5 p-1"><span className="block font-medium">{row.orderRef ?? 'Chưa ghi mã'}</span><span className="block">{renderPayloadCell(row.displayData.sourceValue)}</span></div>)}</td>)}</tr>)}</tbody></table></div>
       </section>}
       {viewProfile === 'warping-work-order' && total > 0 && <p role="status" className="text-xs text-secondary">Work order chưa có ngày/ca; danh sách bên dưới chưa được xếp vào ngày.</p>}
+      {viewProfile === 'packing-guide' && total > 0 && <p role="status" className="text-xs text-secondary">Ngày DATE nguồn chỉ là metadata; các dòng hướng dẫn chưa có ngày kế hoạch riêng.</p>}
       {!loadingRows && !rows.length && <p role="status" className="text-sm text-secondary">Chưa có kế hoạch cho công đoạn này trong tháng.</p>}
       {showRawDetails ? <details className="rounded border border-outline-variant bg-white"><summary className="cursor-pointer px-3 py-2 text-sm text-primary">Chi tiết dữ liệu nguồn · {total.toLocaleString('vi-VN')} dòng</summary>{rawRecordsContent}</details> : rawRecordsContent}
     </div>

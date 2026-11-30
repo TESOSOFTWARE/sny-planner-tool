@@ -73,14 +73,52 @@ function confirmRequest(buffer: Buffer, snapshot: string) {
   return new NextRequest('http://qa.invalid/api/schedule/plan-import/confirm', { method: 'POST', body: form })
 }
 
-function previewRequest(buffer: Buffer, profile = 'extruder-machine', sheet?: string) {
+function previewRequest(buffer: Buffer, profile = 'extruder-machine', sheet?: string, fileName = 'EXTRUDER 2023.xlsx', period?: string) {
   const fileBytes = new Uint8Array(buffer.byteLength)
   fileBytes.set(buffer)
   const form = new FormData()
-  form.set('file', new File([fileBytes.buffer], 'EXTRUDER 2023.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+  form.set('file', new File([fileBytes.buffer], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
   form.set('profile', profile)
   if (sheet) form.set('sheet', sheet)
+  if (period) form.set('period', period)
   return new NextRequest('http://qa.invalid/api/schedule/plan-import', { method: 'POST', body: form })
+}
+
+function packingWorkbookBuffer() {
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['KẾ HOẠCH ĐÓNG PALLET'],
+    ['PI-01', 'BLUE', 2, 50, 95, 10, 1, 10, '1000x1000', 'PO-01'],
+  ]), '3.3.2026')
+  return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+}
+
+function packingGuideBuffer() {
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['HƯỚNG DẪN ĐÓNG GÓI'],
+    ['DATE', 46325.5],
+    ['Đơn hàng', 'Màu', 'Rộng', 'Dài', 'Trọng lượng'],
+    ['PI-01', 'BLUE', 2, 50, 95],
+  ]), 'GUIDE')
+  return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+}
+
+function unrecognizedSheetPalletBuffer() {
+  const workbook = XLSX.read(packingWorkbookBuffer(), { type: 'buffer' })
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Notes'], ['Unsupported content']]), 'Notes')
+  return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+}
+
+function confirmPalletRequest(buffer: Buffer) {
+  const fileBytes = new Uint8Array(buffer.byteLength)
+  fileBytes.set(buffer)
+  const form = new FormData()
+  form.set('file', new File([fileBytes.buffer], 'KẾ HOẠCH ĐÓNG PALLET.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+  form.set('profile', 'pallet-dated')
+  form.set('period', 'all')
+  form.set('expectedSnapshot', 'unused')
+  return new NextRequest('http://qa.invalid/api/schedule/plan-import/confirm', { method: 'POST', body: form })
 }
 
 test('preview lists available month sheets without writing plan rows', async () => {
@@ -103,6 +141,40 @@ test('preview returns full-workbook dated counts while capping the returned samp
   assert.equal(body.rows.length, 200)
   assert.equal(body.previewTruncated, true)
   assert.equal(batchCreates, 0)
+})
+
+test('packing profiles preview their workbook without writing rows', async () => {
+  const palletResponse = await preview(previewRequest(packingWorkbookBuffer(), 'pallet-dated', undefined, 'KẾ HOẠCH ĐÓNG PALLET.xlsx', 'all'))
+  assert.equal(palletResponse.status, 200)
+  const pallet = await palletResponse.json()
+  assert.equal(pallet.scopeKey, 'all')
+  assert.equal(pallet.totalRows, 1)
+  assert.deepEqual(pallet.sourceSheets, ['3.3.2026'])
+
+  const guideResponse = await preview(previewRequest(packingGuideBuffer(), 'packing-guide', undefined, 'Hướng dẫn đóng gói 2026.xlsx'))
+  assert.equal(guideResponse.status, 200)
+  const guide = await guideResponse.json()
+  assert.equal(guide.profile, 'packing-guide')
+  assert.equal(guide.totalRows, 1)
+  assert.equal(guide.undatedCount, 1)
+  assert.equal(savedRows.length, 0)
+  assert.equal(batchCreates, 0)
+})
+
+test('preview reports unsupported sheets in an all-sheet pallet workbook', async () => {
+  const response = await preview(previewRequest(unrecognizedSheetPalletBuffer(), 'pallet-dated', undefined, 'KẾ HOẠCH ĐÓNG PALLET.xlsx', 'all'))
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.deepEqual(body.skippedSheets, ['Notes'])
+  assert.equal(savedRows.length, 0)
+})
+
+test('confirm blocks an all-sheet pallet import when any source sheet is unsupported', async () => {
+  const response = await confirm(confirmPalletRequest(unrecognizedSheetPalletBuffer()))
+  assert.equal(response.status, 422)
+  assert.match((await response.json()).error, /chưa nhận diện 1 sheet/)
+  assert.equal(batchCreates, 0)
+  assert.equal(savedRows.length, 0)
 })
 
 test('confirm revalidates the parsed snapshot and stores raw plan rows once', async () => {
