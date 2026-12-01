@@ -7,6 +7,8 @@ import { STATISTICAL_REPORT_SHEETS } from '@/lib/production/importReview'
 let batch: Record<string, unknown> | null = null
 let createCount = 0
 let savedSheets: Record<string, Record<string, unknown>> = {}
+let transactionCalls = 0
+let transactionOptions: { maxWait?: number; timeout?: number } | undefined
 const sheetStore = {
   upsert: async ({ where, create, update }: { where: { batchId_sheetName: { sheetName: string } }; create: Record<string, unknown>; update: Record<string, unknown> }) => {
     const name = where.batchId_sheetName.sheetName
@@ -40,7 +42,11 @@ const fake = {
   },
   productionReportImportSheet: sheetStore,
   $queryRaw: async () => [],
-  $transaction: async (callback: (client: unknown) => unknown) => callback(fake),
+  $transaction: async (callback: (client: unknown) => unknown, options?: { maxWait?: number; timeout?: number }) => {
+    transactionCalls++
+    transactionOptions = options
+    return callback(fake)
+  },
 }
 const singleton = globalThis as unknown as { prisma: unknown }
 const previous = singleton.prisma
@@ -53,7 +59,7 @@ before(async () => {
   patchSheet = withTestSession((await import('./[id]/route')).PATCH, singleton.prisma)
 })
 after(() => { singleton.prisma = previous })
-beforeEach(() => { batch = null; createCount = 0; savedSheets = {} })
+beforeEach(() => { batch = null; createCount = 0; savedSheets = {}; transactionCalls = 0; transactionOptions = undefined })
 
 function createRequest() {
   return new NextRequest('http://qa.invalid/api/production-imports', {
@@ -88,6 +94,7 @@ test('each batch sheet stores its parsed rows before status is confirmed and can
     const prepare = await patchSheet(request({ sheet, state: 'PREPARED', sourceRows }), { params: { id: 'batch-1' } })
     assert.equal(prepare.status, 200)
   }
+  assert.deepEqual(transactionOptions, { maxWait: 10_000, timeout: 60_000 })
   assert.deepEqual(savedSheets.HDPE.sourceRows, sourceRows)
   const claim = await patchSheet(request({ sheet: 'HDPE', state: 'PROCESSING' }), { params: { id: 'batch-1' } })
   assert.equal(claim.status, 200)
@@ -101,6 +108,21 @@ test('each batch sheet stores its parsed rows before status is confirmed and can
   const body = await complete.json()
   assert.equal(body.batch.sheetResults.HDPE.status, 'CONFIRMED')
   assert.equal(body.batch.status, 'PARTIAL')
+})
+
+test('oversized source rows are rejected before opening a transaction', async () => {
+  assert.equal((await createPost(createRequest())).status, 201)
+  const callsBeforePatch = transactionCalls
+  const request = new NextRequest('http://qa.invalid/api/production-imports/batch-1', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sheet: 'HDPE', state: 'PREPARED', sourceRows: ['a'.repeat(3_800_001)] }),
+  })
+
+  const response = await patchSheet(request, { params: { id: 'batch-1' } })
+
+  assert.equal(response.status, 413)
+  assert.equal(transactionCalls, callsBeforePatch)
 })
 
 test('server blocks a sheet claim until all five review snapshots exist', async () => {

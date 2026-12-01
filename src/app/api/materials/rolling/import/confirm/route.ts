@@ -12,6 +12,8 @@ import { assertHandoffsCoveredAfterImport, HandoffImportConflict } from '@/lib/p
 import { assertProductionImportAttempt, markProductionImportAttemptCommitted, ProductionImportAttemptError, ProductionImportAttemptReplayError } from '@/lib/production/importAttempt'
 import { diffProductionReportRows, legacySourceKeyAdoptions, priorConfirmedReportRows, productionReportIdentityKey, productionReportMonthRange, productionReportSourceKey } from '@/lib/production/reportRowDiff'
 
+export const maxDuration = 60
+
 // In-memory Mutex to prevent overlapping concurrent rolling imports
 let isRollingImportInProgress = false
 

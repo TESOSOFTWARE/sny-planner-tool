@@ -7,6 +7,8 @@ import { authError } from '@/lib/auth/session'
 import { STATISTICAL_REPORT_SHEETS } from '@/lib/production/importReview'
 import { publicImportResult, publicImportSheetResults } from '@/lib/production/importSummary'
 
+export const maxDuration = 60
+
 const sheetSchema = z.enum(STATISTICAL_REPORT_SHEETS)
 const jsonInput = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue
 const updateSchema = z.object({
@@ -50,6 +52,15 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
     const materialDenied = await authError('PATCH', request, 'materials.import.confirm')
     if (materialDenied) return materialDenied
   }
+  let preparedSourceRows: Prisma.InputJsonValue | undefined
+  if (parsed.data.state === 'PREPARED') {
+    if (!parsed.data.sourceRows) return NextResponse.json({ success: false, error: 'Cần lưu các dòng nguồn trước khi ghi kết quả sheet.' }, { status: 422 })
+    const serializedSourceRows = JSON.stringify(parsed.data.sourceRows)
+    if (Buffer.byteLength(serializedSourceRows, 'utf8') > 3_800_000) {
+      return NextResponse.json({ success: false, error: 'Snapshot sheet vượt giới hạn lưu lịch sử 3.8 MB.' }, { status: 413 })
+    }
+    preparedSourceRows = JSON.parse(serializedSourceRows) as Prisma.InputJsonValue
+  }
   try {
     const result = await prisma.$transaction(async tx => {
       // Serialize all sheet state transitions for a batch. This prevents two tabs
@@ -61,16 +72,15 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
       if (!selected.includes(parsed.data.sheet)) return { kind: 'sheet' as const }
       const stored = await tx.productionReportImportSheet.findUnique({ where: { batchId_sheetName: { batchId: batch.id, sheetName: parsed.data.sheet } } })
 
-      if (parsed.data.state === 'PREPARED') {
-        if (!parsed.data.sourceRows) return { kind: 'rows' as const }
-        const byteLength = Buffer.byteLength(JSON.stringify(parsed.data.sourceRows), 'utf8')
-        if (byteLength > 3_800_000) return { kind: 'large' as const }
+      if (parsed.data.state === 'PREPARED' && preparedSourceRows !== undefined) {
         if (stored && stored.status !== 'PREPARED' && stored.status !== 'FAILED') return { kind: 'state' as const }
         await tx.productionReportImportSheet.upsert({
           where: { batchId_sheetName: { batchId: batch.id, sheetName: parsed.data.sheet } },
-          create: { batchId: batch.id, sheetName: parsed.data.sheet, sourceRows: jsonInput(parsed.data.sourceRows), status: 'PREPARED', result: jsonInput({}) },
-          update: { sourceRows: jsonInput(parsed.data.sourceRows), status: 'PREPARED', result: jsonInput({}), attemptToken: null, attemptCommittedAt: null },
+          create: { batchId: batch.id, sheetName: parsed.data.sheet, sourceRows: preparedSourceRows, status: 'PREPARED', result: jsonInput({}) },
+          update: { sourceRows: preparedSourceRows, status: 'PREPARED', result: jsonInput({}), attemptToken: null, attemptCommittedAt: null },
         })
+      } else if (parsed.data.state === 'PREPARED') {
+        return { kind: 'rows' as const }
       } else if (parsed.data.state === 'PROCESSING') {
         if (!stored) return { kind: 'rows' as const }
         if (stored.status !== 'PREPARED' && stored.status !== 'FAILED') return { kind: 'state' as const }
@@ -125,18 +135,18 @@ export async function PATCH(request: NextRequest, context: { params: { id: strin
           : statuses.some(value => value === 'FAILED' || value === 'UNCERTAIN' || value === 'CONFIRMED') ? 'PARTIAL' : 'PREPARED'
       const updated = await tx.productionReportImportBatch.update({ where: { id: batch.id }, data: { sheetResults: jsonInput(sheetResults), status, completedAt: status === 'CONFIRMED' ? new Date() : null } })
       return { kind: 'updated' as const, attemptToken: parsed.data.state === 'PROCESSING' ? parsed.data.attemptToken : undefined, batch: { id: updated.id, status: updated.status, sheetResults: publicImportSheetResults(updated.sheetResults), completedAt: updated.completedAt?.toISOString() ?? null } }
-    })
+    }, { maxWait: 10_000, timeout: 60_000 })
     if (result.kind === 'missing') return NextResponse.json({ success: false, error: 'Không tìm thấy phiên import.' }, { status: 404 })
     if (result.kind === 'sheet') return NextResponse.json({ success: false, error: 'Sheet không nằm trong phiên import.' }, { status: 422 })
     if (result.kind === 'rows') return NextResponse.json({ success: false, error: 'Cần lưu các dòng nguồn trước khi ghi kết quả sheet.' }, { status: 422 })
-    if (result.kind === 'large') return NextResponse.json({ success: false, error: 'Snapshot sheet vượt giới hạn lưu lịch sử 3.8 MB.' }, { status: 413 })
     if (result.kind === 'incomplete') return NextResponse.json({ success: false, error: 'Cần lưu snapshot của đủ 5 sheet trước khi ghi dữ liệu công đoạn.' }, { status: 409 })
     if (result.kind === 'state') return NextResponse.json({ success: false, error: 'Sheet đã được xác nhận, đang được xử lý ở phiên khác hoặc cần đối soát; hệ thống không chạy lặp để tránh ghi đè.' }, { status: 409 })
     if (result.kind === 'active') return NextResponse.json({ success: false, error: 'Phiên ghi chưa treo đủ 15 phút để đối soát. Vui lòng chờ tiến trình hiện tại kết thúc rồi tải lại lịch sử.' }, { status: 409 })
     if (result.kind === 'committed') return NextResponse.json({ success: false, code: 'IMPORT_ALREADY_COMMITTED', error: 'Writer đã lưu receipt trong transaction; không thể đánh dấu là chưa ghi.' }, { status: 409 })
     const sheetResult = (result.batch.sheetResults as Record<string, { status?: string }> | null)?.[parsed.data.sheet]
     return NextResponse.json({ success: true, batch: result.batch, sheetStatus: sheetResult?.status, ...(result.attemptToken ? { attemptToken: result.attemptToken } : {}) })
-  } catch {
+  } catch (error) {
+    console.error('[PATCH /api/production-imports/[id]]', error)
     return NextResponse.json({ success: false, error: 'Không thể cập nhật trạng thái phiên import.' }, { status: 500 })
   }
 }
