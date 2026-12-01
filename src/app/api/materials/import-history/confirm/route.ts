@@ -7,6 +7,8 @@ import { loadMonthlyHistoryState } from '@/lib/materials/monthlyHistoryState'
 import { importedTaxonomy } from '@/lib/materials/reportPayload'
 import { assertProductionImportAttempt, markProductionImportAttemptCommitted, ProductionImportAttemptError, ProductionImportAttemptReplayError } from '@/lib/production/importAttempt'
 
+export const maxDuration = 60
+
 class StaleHistoryPreview extends Error {}
 class InvalidHistory extends Error {}
 function lockUnavailable(error: unknown): boolean {
