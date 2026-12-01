@@ -1876,7 +1876,7 @@ export default function MultiLineOrderForm() {
                 {/* Quản lý Dung sai */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
                   <div>
-                    <div className="min-h-9">
+                    <div style={{ minHeight: 40 }}>
                       <Label>Dung sai số lượng (±%)</Label>
                     </div>
                     <input
@@ -1888,7 +1888,7 @@ export default function MultiLineOrderForm() {
                     />
                   </div>
                   <div>
-                    <div className="min-h-9">
+                    <div style={{ minHeight: 40 }}>
                       <Label>Dung sai quy cách (khổ / dài / nặng, ±%)</Label>
                     </div>
                     <input
