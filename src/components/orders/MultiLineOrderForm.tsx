@@ -1876,7 +1876,9 @@ export default function MultiLineOrderForm() {
                 {/* Quản lý Dung sai */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
                   <div>
-                    <Label>Dung sai số lượng (±%)</Label>
+                    <div className="min-h-9">
+                      <Label>Dung sai số lượng (±%)</Label>
+                    </div>
                     <input
                       id={`ml-line-${line.id}-toleranceQtyPct`}
                       type="number" min={0} step={0.5}
@@ -1886,7 +1888,9 @@ export default function MultiLineOrderForm() {
                     />
                   </div>
                   <div>
-                    <Label>Dung sai quy cách (khổ / dài / nặng, ±%)</Label>
+                    <div className="min-h-9">
+                      <Label>Dung sai quy cách (khổ / dài / nặng, ±%)</Label>
+                    </div>
                     <input
                       id={`ml-line-${line.id}-toleranceSpecPct`}
                       type="number" min={0} step={0.5}
