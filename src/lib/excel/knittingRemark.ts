@@ -1,5 +1,5 @@
 // [NỢ KỸ THUẬT R8 / 1510-06 cách C] Source spelling is preserved; keys only compare.
-import { productionPi } from './productionPi'
+import { productionPi, splitKnittingRemark } from './productionPi'
 export const normalizeRemark = (raw: string): string => raw.trim().replace(/\s+/g, ' ')
 export const remarkKey = (raw: string): string => normalizeRemark(raw).toUpperCase()
 export const INITIAL_MESH_TYPES: readonly string[] = [
@@ -17,7 +17,8 @@ export function knownMeshKeys(saved: readonly (string | null)[]): Set<string> {
   return new Set([...INITIAL_MESH_TYPES, ...saved.filter((v): v is string => !!v)].map(remarkKey))
 }
 export function classifyRemark(raw: string, context: RemarkContext): RemarkClass {
-  if (context.resolvePi(raw) !== null || productionPi(raw) !== null) return 'PI'
+  const split = splitKnittingRemark(raw)
+  if (context.resolvePi(raw) !== null || productionPi(raw) !== null || split.pi !== null) return 'PI'
   if (normalizeRemark(raw).startsWith('*')) return 'NOTE_STAR'
   return context.knownMeshKeys.has(remarkKey(raw)) ? 'MESH_KNOWN' : 'UNKNOWN'
 }
@@ -53,6 +54,16 @@ export function applyRemarkDecisions<T extends RemarkRow>(rows: readonly T[], co
     let orderRef: string | null = null
     for (const raw of refsOf(row)) {
       if (!remarkKey(raw)) continue
+      const split = splitKnittingRemark(raw)
+      if (split.pi) {
+        orderRef = split.pi
+        if (!split.rest) continue
+        const restStatus = classifyRemark(split.rest, context)
+        const decision = targets.get(remarkKey(raw)) ?? targets.get(remarkKey(split.rest)) ?? defaultUnknownTarget
+        if (restStatus === 'MESH_KNOWN' || (restStatus === 'UNKNOWN' && decision === 'MESH')) meshType = normalizeRemark(split.rest)
+        else notes.push(normalizeRemark(split.rest))
+        continue
+      }
       const status = classifyRemark(raw, context)
       if (status === 'PI') orderRef = raw
       else if (status === 'MESH_KNOWN' || (status === 'UNKNOWN' && (targets.get(remarkKey(raw)) ?? defaultUnknownTarget) === 'MESH')) meshType = normalizeRemark(raw)

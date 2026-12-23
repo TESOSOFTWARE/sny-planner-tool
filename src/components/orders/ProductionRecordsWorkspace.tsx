@@ -19,6 +19,7 @@ interface Output {
 }
 interface Result { success: boolean; error?: string; records: Output[]; total: number; summary?: { metrics: Array<{ label: string; value: string; unit?: string }> } }
 const format = (value: string | null) => value == null ? '—' : Number(value).toLocaleString('vi-VN', { maximumFractionDigits: 2 })
+const formatMetric = (value: string) => /^-?\d/.test(value) ? format(value) : value
 // [MoM 21/11/2026, Issue 1] Match the requested factory process order.
 const stages = [['extruder', 'Kéo sợi'], ['warping', 'Cuốn chỉ'], ['knitting', 'Dệt'], ['packing', 'Đóng gói'], ['sewing', 'May']] as const
 const control = 'rounded border border-outline px-3 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary'
@@ -41,7 +42,7 @@ function outputColumns(stage: string): OutputColumn[] {
   if (stage === 'extruder') return [date, machine, shift, pi, item, color, numeric('Denier', 'denier'), numeric('WEIGHT (kg)', 'kilograms'), { label: 'REMARK / ghi chú beam', cell: row => row.beamNote ?? '—' }, source]
   if (stage === 'warping') return [date, machine, shift, { label: 'Máy dệt liên quan', cell: row => row.weavingMachineRef ?? '—' }, pi, item, color, numeric('Denier', 'denier'), numeric('STRAND', 'strand'), numeric('BEAM 1', 'beamCount1'), numeric('M/EA', 'mPerEa'), numeric('WEIG', 'weigValue'), numeric('BEAM 2', 'beamCount2'), numeric('QUANTITY', 'quantity'), numeric('WEIGHT (kg)', 'kilograms'), source]
   if (stage === 'knitting') return [date, machine, shift, pi, item, color, { label: 'Loại lưới', cell: row => row.meshType ?? '—' }, numeric('WIDTH', 'width'), numeric('WEIGHT / định lượng', 'weightSpec'), numeric('LENGTH (m)', 'lengthM'), numeric('TAPE/ROLL', 'tapeRoll'), numeric('M', 'mValue'), numeric('AVERAGE/ROLL', 'avgPerRoll'), numeric('QUANTITY', 'quantity'), numeric('WEIGHT (kg)', 'kilograms'), numeric('Khổ máy (m)', 'machineSizeM'), numeric('CM/MIN', 'cmPerMin'), numeric('METER/DAY', 'meterPerDay'), { label: 'Operating grade', cell: row => row.operatingGrade ?? '—' }, numeric('TOTAL %', 'totalPct'), { label: 'Ghi chú máy', cell: row => row.machineNote ?? '—' }, source]
-  if (stage === 'rolling') return [date, pi, item, color, numeric('WIDTH (m)', 'widthM'), numeric('LENGTH (m)', 'lengthM'), numeric('WEIGHT theo đơn (kg)', 'weightKgsOrder'), { label: 'Chỉ tiêu Excel', cell: row => row.metric ?? '—' }, numeric('Giá trị', 'value'), source]
+  if (stage === 'rolling' || stage === 'packing') return [date, pi, item, color, numeric('WIDTH (m)', 'widthM'), numeric('LENGTH (m)', 'lengthM'), numeric('WEIGHT theo đơn (kg)', 'weightKgsOrder'), { label: 'Chỉ tiêu Excel', cell: row => row.metric ?? '—' }, numeric('Giá trị', 'value'), source]
   if (stage === 'sewing') return [date, pi, item, machine, shift, color, { label: 'Chỉ tiêu may', cell: row => row.metric ?? '—' }, numeric('Số lượng', 'value'), { label: 'Đơn vị', cell: row => row.unit ?? '—' }, { label: 'Ghi chú', cell: row => row.note ?? '—' }, source]
   return [date, pi, item, machine, shift, color, { label: 'Chỉ tiêu đóng gói', cell: row => row.metric ?? '—' }, numeric('Số lượng', 'value'), { label: 'Đơn vị', cell: row => row.unit ?? '—' }, { label: 'Ghi chú', cell: row => row.note ?? '—' }, source]
 }
@@ -63,7 +64,7 @@ function ProductionRecordsTable({ embedded = false }: { embedded?: boolean }) {
     warping: 'Theo mẫu WARPING: máy dệt liên quan, Strand, hai cột BEAM, M/EA, WEIG, QUANTITY và WEIGHT.',
     knitting: 'Theo mẫu KNITTING: khổ, định lượng, chiều dài, cuộn, mét, số lượng, cân nặng và thông số máy.',
     rolling: 'Mỗi dòng giữ nguyên một chỉ tiêu và nhãn nguồn SMALL/BIG, DAY/NIGHT hoặc TOTAL(M).',
-    packing: 'Theo dữ liệu đóng gói nhập trực tiếp: chỉ tiêu, số lượng, đơn vị và ghi chú.',
+    packing: 'Theo sheet ROLLING: PI, màu, khổ, chiều dài và chỉ tiêu giữ nguyên nhãn SMALL/BIG, DAY/NIGHT hoặc TOTAL(M).',
     sewing: 'Theo dữ liệu may nhập trực tiếp: chỉ tiêu, số lượng, đơn vị và ghi chú.',
   }
   return <div className="space-y-5 px-4 py-6 md:px-8" ref={paging.tableRef}>
@@ -76,7 +77,7 @@ function ProductionRecordsTable({ embedded = false }: { embedded?: boolean }) {
       <label className="text-sm">Mã PI nguồn <input className={control} type="search" value={text} maxLength={150} onChange={e => setText(e.target.value)} placeholder="Tìm theo mã ghi trong file" /></label>
       <label className="text-sm">Liên kết <select className={control} value={state} onChange={e => setState(e.target.value)}><option value="all">Tất cả</option><option value="linked">Đã gắn item</option><option value="unlinked">Chưa gắn item</option></select></label>
     </div>
-    {!paging.loading && !paging.error && query && paging.data?.summary && <div role="status" aria-label="Tổng quan sản lượng theo điều kiện tìm kiếm" className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded border border-primary/30 bg-primary/5 px-4 py-3 text-sm"><strong className="text-primary">Tổng quan PI / kết quả lọc · {total.toLocaleString('vi-VN')} dòng</strong>{paging.data.summary.metrics.map(metric => <span key={`${metric.label}:${metric.unit ?? ''}`}>{metric.label}: <strong className="tabular-nums">{format(metric.value)}</strong>{metric.unit ? ` ${metric.unit}` : ''}</span>)}</div>}
+    {!paging.loading && !paging.error && query && paging.data?.summary && <div role="status" aria-label="Tổng quan sản lượng theo điều kiện tìm kiếm" className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded border border-primary/30 bg-primary/5 px-4 py-3 text-sm"><strong className="text-primary">Tổng quan PI / kết quả lọc · {total.toLocaleString('vi-VN')} dòng</strong>{paging.data.summary.metrics.map(metric => <span key={`${metric.label}:${metric.unit ?? ''}`}>{metric.label}: <strong className="tabular-nums">{formatMetric(metric.value)}</strong>{metric.unit ? ` ${metric.unit}` : ''}</span>)}</div>}
     {paging.loading ? <p role="status">Đang tải sản lượng…</p> : paging.error ? <div role="alert" className="text-error">{paging.error} <button className={control} onClick={paging.retry}>Thử lại</button></div> : !rows.length ? <p role="status">Chưa có dữ liệu phù hợp bộ lọc.</p> : <div data-material-scroll className="overflow-x-auto rounded border border-outline-variant"><table className="w-full min-w-max text-sm"><thead className="bg-surface-container"><tr>{columns.map((column, index) => <th key={`${column.label}-${index}`} scope="col" className="p-3 text-left whitespace-nowrap">{column.label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id} className="border-t border-outline-variant">{columns.map((column, index) => <td key={`${column.label}-${index}`} className="p-3 whitespace-nowrap">{column.cell(row)}</td>)}</tr>)}</tbody></table></div>}
     <TablePager {...paging} total={total} label="Sản lượng" />
   </div>

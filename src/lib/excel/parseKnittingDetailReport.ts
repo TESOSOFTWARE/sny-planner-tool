@@ -33,7 +33,7 @@
 
 import * as XLSX from 'xlsx'
 import { reportSheetMatches } from './reportSheetMatches'
-import { productionPi } from './productionPi'
+import { splitKnittingRemark } from './productionPi'
 
 export interface KnittingDetailRow {
   machineId:      string       // "M-001".."M-040"
@@ -375,7 +375,7 @@ export function parseKnittingDetailReport(buffer: Buffer): KnittingDetailRow[] {
 
     const remarkText = toStr(row[colRemark])
 
-    const orderRef = productionPi(remarkText)
+    const orderRef = splitKnittingRemark(remarkText).pi
     const machineNote = Array.from(new Set([currentMachineNote, remarkText?.trim().startsWith('*') ? remarkText : null].filter(Boolean))).join(' · ') || null
 
     blockWeightSum += weightKgs

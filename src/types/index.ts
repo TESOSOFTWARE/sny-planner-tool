@@ -330,6 +330,8 @@ export interface OrderTableItem {
   gsm: number | null
   color: string | null
   itemCode: string | null
+  qty: number | null
+  producedRolls: number | null
   lifecycleStatus: string
   isDraft: boolean
   isPlaceholder: boolean
