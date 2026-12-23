@@ -11,6 +11,8 @@ export const DEFAULT_DECISION = 'ask';
 const SAFE_DELETE = String.raw`(?:\.\\|\./)?(?:\.next[\w-]*|test-results|coverage)[\\/]?(?:\s|$|"|')`;
 
 export const DENY_RULES = [
+  { re: /(?:[\w-]+\.)*neon\.tech\b/i, reason: 'Chặn DB PROD (Neon). Chỉ dùng local 127.0.0.1:5433 — xem .cursor/hooks/block-prod-db.mjs.' },
+  { re: /postgres(?:ql)?:\/\/[^\s"'`]+@(?:[\w.-]+\.)*neon\.tech/i, reason: 'Chặn connection string Neon/PROD.' },
   { re: /\bprisma\s+(?:db\s+(?:push|seed|execute)|migrate\b)/i, reason: 'Prisma db push/migrate/seed/execute cần duyệt scope DB (AGENTS.md).' },
   { re: /\bnpm\s+run\s+(?:seed|db:\w+|migrate\w*)\b/i, reason: 'Script seed/migrate cần duyệt scope DB.' },
   { re: /\btsx\s+(?:prisma\/seed|scripts\/seed)/i, reason: 'Chạy seed trực tiếp cần duyệt scope DB.' },

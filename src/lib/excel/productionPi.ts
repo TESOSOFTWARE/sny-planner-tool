@@ -37,3 +37,21 @@ export function productionPi(value: unknown, knownPis?: readonly string[]): stri
     || /^[A-Z][A-Z0-9]*\s+\d+(?:[-./+][A-Z0-9]+)*$/i.test(core)
   return code && /[A-Z]/i.test(core) && /\d/.test(core) ? text : null
 }
+
+/** [FB 17/12 #814] KNITTING remarks often store `PI + mesh` in one cell. Take only a leading PI token. */
+export function splitKnittingRemark(value: unknown): { pi: string | null; rest: string } {
+  const text = textOf(value).replace(/\s+/g, ' ')
+  if (!text) return { pi: null, rest: '' }
+  const whole = productionPi(text)
+  if (whole) return { pi: whole, rest: '' }
+  const parts = text.split(' ')
+  const maxHead = Math.min(2, parts.length - 1)
+  for (let n = maxHead; n >= 1; n--) {
+    const head = parts.slice(0, n).join(' ')
+    const stripped = head.replace(/-+$/, '')
+    const pi = productionPi(head) ?? (stripped !== head ? productionPi(stripped) : null)
+    if (!pi) continue
+    return { pi, rest: parts.slice(n).join(' ') }
+  }
+  return { pi: null, rest: text }
+}

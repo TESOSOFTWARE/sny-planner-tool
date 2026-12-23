@@ -277,11 +277,11 @@ export default function OrderTable({ orders, canReadOutput }: OrderTableProps) {
               <thead>
                 <tr className="bg-surface-container border-b border-[0.5px] border-outline-variant">
                   <th className="px-3 py-sm"><input ref={headerCheckbox} type="checkbox" aria-label="Chọn tất cả đơn trên trang" checked={paginatedOrders.length > 0 && pageSelected === paginatedOrders.length} disabled={deleting || paginatedOrders.length === 0} onChange={choosePage} className="accent-primary focus-visible:ring-2 focus-visible:ring-primary" /></th>
-                  {['PI Number', 'Tình trạng PI', 'Kế hoạch máy', 'Customer', 'Order Date', 'Width (m)', 'Length (m)', 'GSM', 'Color', 'Item Code', ''].map((h) => (
+                  {['PI Number', 'Tình trạng PI', 'Kế hoạch máy', 'Customer', 'Order Date', 'Width (m)', 'Length (m)', 'GSM', 'Color', 'Item Code', 'Cuộn đặt', 'Cuộn đã dệt', ''].map((h) => (
                     <th
                       key={h}
                       className={`px-md py-sm text-left text-label-sm font-inter font-medium text-secondary uppercase tracking-widest ${
-                        ['Width (m)', 'Length (m)', 'GSM'].includes(h) ? 'text-right' : ''
+                        ['Width (m)', 'Length (m)', 'GSM', 'Cuộn đặt', 'Cuộn đã dệt'].includes(h) ? 'text-right' : ''
                       }`}
                     >
                       {h}
@@ -292,7 +292,7 @@ export default function OrderTable({ orders, canReadOutput }: OrderTableProps) {
               <tbody className="divide-y divide-[0.5px] divide-outline-variant">
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-md py-[48px] text-center">
+                    <td colSpan={14} className="px-md py-[48px] text-center">
                       <div className="flex flex-col items-center gap-sm">
                         <span className="material-symbols-outlined text-[40px] text-outline-variant">search_off</span>
                         <p className="text-body-md font-noto text-secondary">No orders found</p>
@@ -412,6 +412,13 @@ export default function OrderTable({ orders, canReadOutput }: OrderTableProps) {
                         ) : (
                           <span className="text-outline italic">—</span>
                         )}
+                      </td>
+
+                      <td className="px-md py-sm text-right text-type-mono font-mono text-on-surface tabular-nums">
+                        {order.qty != null ? order.qty.toLocaleString('vi-VN') : <span className="text-outline italic">—</span>}
+                      </td>
+                      <td className="px-md py-sm text-right text-type-mono font-mono text-on-surface tabular-nums">
+                        {order.producedRolls != null ? order.producedRolls.toLocaleString('vi-VN') : <span className="text-outline italic">—</span>}
                       </td>
 
                       {/* Action — View & Edit PI buttons, visible on row hover */}

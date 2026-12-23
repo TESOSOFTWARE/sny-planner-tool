@@ -3,6 +3,7 @@ import { userHasPermission } from '@/lib/auth/permissions'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { prisma } from '@/lib/db'
+import { assignProducedRolls } from '@/lib/orders/orderProducedRolls'
 import type { OrderTableItem } from '@/types'
 import OrderTable from '@/components/orders/OrderTable'
 import ImportOrdersModal from '@/components/orders/ImportOrdersModal'
@@ -56,6 +57,7 @@ export default async function OrdersPage() {
         gsm: true,
         color: true,
         itemCode: true,
+        qty: true,
         lifecycleStatus: true,
         isDraft: true,
         isPlaceholder: true,
@@ -72,8 +74,25 @@ export default async function OrdersPage() {
 
     totalCustomers = await prisma.customer.count()
 
+    const producedGroups = await prisma.knittingDailyDetail.groupBy({
+      by: ['orderId', 'orderRef', 'color', 'width', 'weightSpec'],
+      _sum: { quantity: true },
+    })
+    const produced = assignProducedRolls(
+      raw.map(order => ({ id: order.id, piNumber: order.piNumber, color: order.color, widthM: order.widthM, gsm: order.gsm })),
+      producedGroups.map(group => ({
+        orderId: group.orderId,
+        orderRef: group.orderRef,
+        color: group.color,
+        width: group.width == null ? null : Number(group.width),
+        weightSpec: group.weightSpec == null ? null : Number(group.weightSpec),
+        quantity: group._sum.quantity == null ? 0 : Number(group._sum.quantity),
+      })),
+    )
+
     orders = raw.map((o) => ({
       ...o,
+      producedRolls: produced.get(o.id) ?? null,
       orderDate: o.orderDate.toISOString(),
       assignments: o.assignments.map((a) => ({
         id: a.id,

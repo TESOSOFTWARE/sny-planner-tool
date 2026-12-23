@@ -23,7 +23,11 @@ const model = {
   aggregate: async () => ({ _sum: { mValue: '543.2', quantity: '6', weightKgs: '1234.5' } }),
   groupBy: async (query: { by?: string[] }) => query.by?.includes('beamNote')
     ? beamNoteGroups
-    : [{ metricLabel: 'QUANTITY SMALL', unit: 'roll', _sum: { metricValue: '6' } }, { metricLabel: 'WEIGHT BIG', unit: 'kg', _sum: { metricValue: '1234.5' } }],
+    : query.by?.includes('denier')
+      ? [{ denier: '1200' }]
+      : query.by?.includes('color')
+        ? [{ color: 'BLUE' }]
+        : [{ metricLabel: 'QUANTITY SMALL', unit: 'roll', _sum: { metricValue: '6' } }, { metricLabel: 'WEIGHT BIG', unit: 'kg', _sum: { metricValue: '1234.5' } }],
 }
 let GET: typeof import('./route').GET
 before(async () => {
@@ -46,14 +50,14 @@ test('each stage response retains its own Excel fields and preserves unresolved 
     if (stage === 'packing' || stage === 'sewing') { assert.equal(data.records[0].metric, 'QUANTITY SMALL'); assert.equal(data.records[0].unit, 'roll'); assert.equal(data.records[0].note, 'packing note') }
   }
 })
-test('search summary aggregates all matching PI rows, independently of the current page, without summing specification fields', async () => {
+test('search summary aggregates all matching PI rows, independently of the current page, and lists distinct color and denier', async () => {
   for (const [stage, expected] of [
-    ['extruder', [{ label: 'WEIGHT', value: '1234.5', unit: 'kg' }, { label: 'BEAM', value: '36' }, { label: 'SỢI', value: '729' }]],
-    ['warping', [{ label: 'QUANTITY', value: '6' }, { label: 'WEIGHT', value: '1234.5', unit: 'kg' }]],
-    ['knitting', [{ label: 'M', value: '543.2', unit: 'm' }, { label: 'QUANTITY', value: '6' }, { label: 'WEIGHT (kg)', value: '1234.5', unit: 'kg' }]],
-    ['rolling', [{ label: 'QUANTITY SMALL', value: '6' }, { label: 'WEIGHT BIG', value: '1234.5' }]],
-    ['packing', [{ label: 'QUANTITY SMALL', value: '6', unit: 'roll' }, { label: 'WEIGHT BIG', value: '1234.5', unit: 'kg' }]],
-    ['sewing', [{ label: 'QUANTITY SMALL', value: '6', unit: 'roll' }, { label: 'WEIGHT BIG', value: '1234.5', unit: 'kg' }]],
+    ['extruder', [{ label: 'WEIGHT', value: '1234.5', unit: 'kg' }, { label: 'BEAM', value: '36' }, { label: 'SỢI', value: '729' }, { label: 'MÀU', value: 'BLUE' }, { label: 'DENIER', value: '1200' }]],
+    ['warping', [{ label: 'QUANTITY', value: '6' }, { label: 'WEIGHT', value: '1234.5', unit: 'kg' }, { label: 'MÀU', value: 'BLUE' }, { label: 'DENIER', value: '1200' }]],
+    ['knitting', [{ label: 'M', value: '543.2', unit: 'm' }, { label: 'QUANTITY', value: '6' }, { label: 'WEIGHT (kg)', value: '1234.5', unit: 'kg' }, { label: 'MÀU', value: 'BLUE' }]],
+    ['rolling', [{ label: 'QUANTITY SMALL', value: '6' }, { label: 'WEIGHT BIG', value: '1234.5' }, { label: 'MÀU', value: 'BLUE' }]],
+    ['packing', [{ label: 'QUANTITY SMALL', value: '6', unit: 'roll' }, { label: 'WEIGHT BIG', value: '1234.5', unit: 'kg' }, { label: 'MÀU', value: 'BLUE' }]],
+    ['sewing', [{ label: 'QUANTITY SMALL', value: '6', unit: 'roll' }, { label: 'WEIGHT BIG', value: '1234.5', unit: 'kg' }, { label: 'MÀU', value: 'BLUE' }]],
   ] as const) {
     const response = await GET(new NextRequest(`http://qa.invalid/api/production-records?stage=${stage}&q=RAW&page=2&limit=1`))
     assert.equal(response.status, 200)
@@ -73,6 +77,8 @@ test('extruder summary accepts the source label STRAND as SỢI', async () => {
       { label: 'WEIGHT', value: '1234.5', unit: 'kg' },
       { label: 'BEAM', value: '2' },
       { label: 'SỢI', value: '40' },
+      { label: 'MÀU', value: 'BLUE' },
+      { label: 'DENIER', value: '1200' },
     ])
   } finally {
     beamNoteGroups = previous

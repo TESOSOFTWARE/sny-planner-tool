@@ -172,7 +172,7 @@ export async function POST(req: NextRequest) {
         },
       }))
       const diff = diffProductionReportRows(incoming, existingRows, {
-        identityKey: row => productionReportIdentityKey([row.machineId, row.reportDate, row.shift, row.orderRef, row.width, row.color, row.weightSpec, row.lengthM, row.tapeRoll, row.avgPerRoll]),
+        identityKey: row => productionReportIdentityKey([row.machineId, row.reportDate, row.shift, row.width, row.color, row.weightSpec, row.lengthM, row.tapeRoll, row.avgPerRoll]),
         legacyCandidateKey: row => productionReportIdentityKey([row.machineId, row.reportDate, row.shift]),
         protectedSourceKeys,
       })
