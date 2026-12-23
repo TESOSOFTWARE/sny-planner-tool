@@ -46,8 +46,8 @@ test('each stage response retains its own Excel fields and preserves unresolved 
     if (stage === 'extruder') { assert.equal(data.records[0].denier, '1200'); assert.equal(data.records[0].beamNote, '6 BEAM') }
     if (stage === 'warping') { assert.equal(data.records[0].weavingMachineRef, 'M-040'); assert.equal(data.records[0].strand, '4'); assert.equal(data.records[0].quantity, '4') }
     if (stage === 'knitting') { assert.equal(data.records[0].width, '2'); assert.equal(data.records[0].tapeRoll, '50'); assert.equal(data.records[0].machineSizeM, '6.8'); assert.equal(data.records[0].machineNote, 'operator note') }
-    if (stage === 'rolling') { assert.equal(data.records[0].metric, 'QUANTITY SMALL'); assert.equal(data.records[0].kilograms, undefined); assert.equal(data.records[0].widthM, '2'); assert.equal(data.records[0].weightKgsOrder, '90') }
-    if (stage === 'packing' || stage === 'sewing') { assert.equal(data.records[0].metric, 'QUANTITY SMALL'); assert.equal(data.records[0].unit, 'roll'); assert.equal(data.records[0].note, 'packing note') }
+    if (stage === 'rolling' || stage === 'packing') { assert.equal(data.records[0].metric, 'QUANTITY SMALL'); assert.equal(data.records[0].kilograms, undefined); assert.equal(data.records[0].widthM, '2'); assert.equal(data.records[0].weightKgsOrder, '90') }
+    if (stage === 'sewing') { assert.equal(data.records[0].metric, 'QUANTITY SMALL'); assert.equal(data.records[0].unit, 'roll'); assert.equal(data.records[0].note, 'packing note') }
   }
 })
 test('search summary aggregates all matching PI rows, independently of the current page, and lists distinct color and denier', async () => {
@@ -56,7 +56,7 @@ test('search summary aggregates all matching PI rows, independently of the curre
     ['warping', [{ label: 'QUANTITY', value: '6' }, { label: 'WEIGHT', value: '1234.5', unit: 'kg' }, { label: 'MÀU', value: 'BLUE' }, { label: 'DENIER', value: '1200' }]],
     ['knitting', [{ label: 'M', value: '543.2', unit: 'm' }, { label: 'QUANTITY', value: '6' }, { label: 'WEIGHT (kg)', value: '1234.5', unit: 'kg' }, { label: 'MÀU', value: 'BLUE' }]],
     ['rolling', [{ label: 'QUANTITY SMALL', value: '6' }, { label: 'WEIGHT BIG', value: '1234.5' }, { label: 'MÀU', value: 'BLUE' }]],
-    ['packing', [{ label: 'QUANTITY SMALL', value: '6', unit: 'roll' }, { label: 'WEIGHT BIG', value: '1234.5', unit: 'kg' }, { label: 'MÀU', value: 'BLUE' }]],
+    ['packing', [{ label: 'QUANTITY SMALL', value: '6' }, { label: 'WEIGHT BIG', value: '1234.5' }, { label: 'MÀU', value: 'BLUE' }]],
     ['sewing', [{ label: 'QUANTITY SMALL', value: '6', unit: 'roll' }, { label: 'WEIGHT BIG', value: '1234.5', unit: 'kg' }, { label: 'MÀU', value: 'BLUE' }]],
   ] as const) {
     const response = await GET(new NextRequest(`http://qa.invalid/api/production-records?stage=${stage}&q=RAW&page=2&limit=1`))
@@ -103,6 +103,11 @@ test('date range filters use inclusive start and end days for report and rolling
   const rollingResponse = await GET(new NextRequest('http://qa.invalid/api/production-records?stage=rolling&from=2026-10-27&to=2026-10-28'))
   assert.equal(rollingResponse.status, 200)
   assert.deepEqual(lastQuery?.where.date, { gte: new Date('2026-10-27T00:00:00.000Z'), lt: new Date('2026-10-29T00:00:00.000Z') })
+
+  const packingResponse = await GET(new NextRequest('http://qa.invalid/api/production-records?stage=packing&from=2026-10-27&to=2026-10-28'))
+  assert.equal(packingResponse.status, 200)
+  assert.deepEqual(lastQuery?.where.date, { gte: new Date('2026-10-27T00:00:00.000Z'), lt: new Date('2026-10-29T00:00:00.000Z') })
+  assert.equal(lastQuery?.where.reportDate, undefined)
 })
 test('invalid or reversed date filters fail before data queries', async () => {
   const baseline = calls

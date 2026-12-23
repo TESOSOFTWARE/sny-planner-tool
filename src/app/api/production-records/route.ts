@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
   const reportWhere = { ...baseWhere, ...(dateRange ? { reportDate: dateRange } : {}) }
   const paging = { skip: (page - 1) * limit, take: limit }
   try {
-    if (stage === 'rolling') {
+    if (stage === 'rolling' || stage === 'packing') {
       const [rows, total, metrics, colors] = await Promise.all([
         prisma.rollingDailyMetric.findMany({ ...paging, where: rollingWhere, orderBy: [{ date: 'desc' }, { id: 'asc' }], select: { id: true, date: true, orderRef: true, orderId: true, color: true, widthM: true, lengthM: true, weightKgsOrder: true, metricLabel: true, metricValue: true, dataSource: true } }),
         prisma.rollingDailyMetric.count({ where: rollingWhere }),
@@ -68,7 +68,7 @@ export async function GET(request: NextRequest) {
       ].filter(metric => metric.value != null) } : undefined
       return NextResponse.json({ success: true, total, ...(summary ? { summary } : {}), records: rows.map(r => ({ id: r.id, date: r.reportDate.toISOString(), orderRef: r.orderRef, orderId: r.orderId, color: r.color, machine: r.machineId, shift: r.shift, width: r.width?.toString() ?? null, weightSpec: r.weightSpec?.toString() ?? null, lengthM: r.lengthM?.toString() ?? null, tapeRoll: r.tapeRoll?.toString() ?? null, mValue: r.mValue?.toString() ?? null, avgPerRoll: r.avgPerRoll?.toString() ?? null, quantity: r.quantity?.toString() ?? null, kilograms: r.weightKgs.toString(), machineNote: r.machineNote, meshType: r.meshType, machineSizeM: r.machineSizeM?.toString() ?? null, cmPerMin: r.cmPerMin?.toString() ?? null, meterPerDay: r.meterPerDay?.toString() ?? null, operatingGrade: r.operatingGrade, totalPct: r.totalPct?.toString() ?? null, source: r.dataSource })) })
     }
-    if (stage === 'packing' || stage === 'sewing') {
+    if (stage === 'sewing') {
       const manualWhere = { ...reportWhere, stage }
       const [rows, total, metrics, colors] = await Promise.all([
         prisma.manualProductionEntry.findMany({ ...paging, where: manualWhere, orderBy: [{ reportDate: 'desc' }, { id: 'asc' }], select: { id: true, reportDate: true, orderRef: true, orderId: true, color: true, machineId: true, shift: true, metricLabel: true, metricValue: true, unit: true, note: true } }),

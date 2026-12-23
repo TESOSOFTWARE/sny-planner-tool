@@ -42,7 +42,7 @@ function outputColumns(stage: string): OutputColumn[] {
   if (stage === 'extruder') return [date, machine, shift, pi, item, color, numeric('Denier', 'denier'), numeric('WEIGHT (kg)', 'kilograms'), { label: 'REMARK / ghi chú beam', cell: row => row.beamNote ?? '—' }, source]
   if (stage === 'warping') return [date, machine, shift, { label: 'Máy dệt liên quan', cell: row => row.weavingMachineRef ?? '—' }, pi, item, color, numeric('Denier', 'denier'), numeric('STRAND', 'strand'), numeric('BEAM 1', 'beamCount1'), numeric('M/EA', 'mPerEa'), numeric('WEIG', 'weigValue'), numeric('BEAM 2', 'beamCount2'), numeric('QUANTITY', 'quantity'), numeric('WEIGHT (kg)', 'kilograms'), source]
   if (stage === 'knitting') return [date, machine, shift, pi, item, color, { label: 'Loại lưới', cell: row => row.meshType ?? '—' }, numeric('WIDTH', 'width'), numeric('WEIGHT / định lượng', 'weightSpec'), numeric('LENGTH (m)', 'lengthM'), numeric('TAPE/ROLL', 'tapeRoll'), numeric('M', 'mValue'), numeric('AVERAGE/ROLL', 'avgPerRoll'), numeric('QUANTITY', 'quantity'), numeric('WEIGHT (kg)', 'kilograms'), numeric('Khổ máy (m)', 'machineSizeM'), numeric('CM/MIN', 'cmPerMin'), numeric('METER/DAY', 'meterPerDay'), { label: 'Operating grade', cell: row => row.operatingGrade ?? '—' }, numeric('TOTAL %', 'totalPct'), { label: 'Ghi chú máy', cell: row => row.machineNote ?? '—' }, source]
-  if (stage === 'rolling') return [date, pi, item, color, numeric('WIDTH (m)', 'widthM'), numeric('LENGTH (m)', 'lengthM'), numeric('WEIGHT theo đơn (kg)', 'weightKgsOrder'), { label: 'Chỉ tiêu Excel', cell: row => row.metric ?? '—' }, numeric('Giá trị', 'value'), source]
+  if (stage === 'rolling' || stage === 'packing') return [date, pi, item, color, numeric('WIDTH (m)', 'widthM'), numeric('LENGTH (m)', 'lengthM'), numeric('WEIGHT theo đơn (kg)', 'weightKgsOrder'), { label: 'Chỉ tiêu Excel', cell: row => row.metric ?? '—' }, numeric('Giá trị', 'value'), source]
   if (stage === 'sewing') return [date, pi, item, machine, shift, color, { label: 'Chỉ tiêu may', cell: row => row.metric ?? '—' }, numeric('Số lượng', 'value'), { label: 'Đơn vị', cell: row => row.unit ?? '—' }, { label: 'Ghi chú', cell: row => row.note ?? '—' }, source]
   return [date, pi, item, machine, shift, color, { label: 'Chỉ tiêu đóng gói', cell: row => row.metric ?? '—' }, numeric('Số lượng', 'value'), { label: 'Đơn vị', cell: row => row.unit ?? '—' }, { label: 'Ghi chú', cell: row => row.note ?? '—' }, source]
 }
@@ -64,7 +64,7 @@ function ProductionRecordsTable({ embedded = false }: { embedded?: boolean }) {
     warping: 'Theo mẫu WARPING: máy dệt liên quan, Strand, hai cột BEAM, M/EA, WEIG, QUANTITY và WEIGHT.',
     knitting: 'Theo mẫu KNITTING: khổ, định lượng, chiều dài, cuộn, mét, số lượng, cân nặng và thông số máy.',
     rolling: 'Mỗi dòng giữ nguyên một chỉ tiêu và nhãn nguồn SMALL/BIG, DAY/NIGHT hoặc TOTAL(M).',
-    packing: 'Theo dữ liệu đóng gói nhập trực tiếp: chỉ tiêu, số lượng, đơn vị và ghi chú.',
+    packing: 'Theo sheet ROLLING: PI, màu, khổ, chiều dài và chỉ tiêu giữ nguyên nhãn SMALL/BIG, DAY/NIGHT hoặc TOTAL(M).',
     sewing: 'Theo dữ liệu may nhập trực tiếp: chỉ tiêu, số lượng, đơn vị và ghi chú.',
   }
   return <div className="space-y-5 px-4 py-6 md:px-8" ref={paging.tableRef}>
