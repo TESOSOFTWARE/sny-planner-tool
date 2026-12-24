@@ -33,6 +33,16 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value)
 }
 
+/** Prisma Json writes numbers with 16 significant digits, so 15.330599999999999 is stored as 15.3306. */
+function canonicalSnapshot(value: unknown): unknown {
+  if (typeof value === 'number' && Number.isFinite(value)) return Number(value.toPrecision(16))
+  if (Array.isArray(value)) return value.map(canonicalSnapshot)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, canonicalSnapshot(item)]))
+  }
+  return value
+}
+
 /** Ensure client-submitted rows are exactly the parsed rows saved during review. */
 export async function assertProductionImportRowsMatchSnapshot(
   tx: TransactionClient,
@@ -44,7 +54,7 @@ export async function assertProductionImportRowsMatchSnapshot(
     where: { batchId_sheetName: { batchId: attempt.batchId, sheetName: attempt.sheet } },
     select: { sourceRows: true, status: true, attemptToken: true },
   })
-  if (!sheet || sheet.status !== 'PROCESSING' || sheet.attemptToken !== attempt.token || stableJson(sheet.sourceRows) !== stableJson(rows)) {
+  if (!sheet || sheet.status !== 'PROCESSING' || sheet.attemptToken !== attempt.token || stableJson(canonicalSnapshot(sheet.sourceRows)) !== stableJson(canonicalSnapshot(rows))) {
     throw new ProductionImportSnapshotMismatchError()
   }
 }
